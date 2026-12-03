@@ -23,6 +23,7 @@ final class RagRetriever
     public function __construct(
         private readonly EmbeddingManager $embeddings,
         private readonly VectorStoreContract $store,
+        private readonly ChunkContentPolicy $contentPolicy,
     ) {}
 
     /**
@@ -75,6 +76,17 @@ final class RagRetriever
         ));
 
         $hits = $this->store->search($filter, $result->embeddings[0], $k, $minScore);
+
+        // Content-mode discipline mirrors ingest: encrypted chunk text
+        // decrypts with the querying user's key (scoped retrieval means
+        // that is the owner); shredded users fail like shredded runs.
+        $hits = array_map(
+            fn (SearchHit $hit) => new SearchHit(
+                $this->contentPolicy->reveal($hit->chunk, $userId),
+                $hit->score,
+            ),
+            $hits,
+        );
 
         if ($requireFingerprintMatch) {
             $fingerprint = $result->profile->fingerprint;

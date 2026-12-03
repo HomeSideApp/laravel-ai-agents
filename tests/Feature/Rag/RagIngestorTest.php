@@ -11,10 +11,12 @@ use HomeSide\AiAgents\Models\AiProvider;
 use HomeSide\AiAgents\Models\AiProviderModel;
 use HomeSide\AiAgents\Providers\DynamicProviderRegistrar;
 use HomeSide\AiAgents\Providers\ProviderModelDefaults;
+use HomeSide\AiAgents\Rag\ChunkContentPolicy;
 use HomeSide\AiAgents\Rag\Chunking\SimpleTextChunker;
 use HomeSide\AiAgents\Rag\RagDocument;
 use HomeSide\AiAgents\Rag\RagFilter;
 use HomeSide\AiAgents\Rag\RagIngestor;
+use HomeSide\AiAgents\Rag\RagRetriever;
 use HomeSide\AiAgents\Rag\VectorStores\InMemoryVectorStore;
 use HomeSide\AiAgents\Tests\TestCase;
 use Laravel\Ai\Embeddings;
@@ -64,6 +66,7 @@ final class RagIngestorTest extends TestCase
             $this->app->make(EmbeddingManager::class),
             new InMemoryVectorStore,
             new SimpleTextChunker(size: 120, overlap: 20),
+            $this->app->make(ChunkContentPolicy::class),
         );
     }
 
@@ -85,6 +88,7 @@ final class RagIngestorTest extends TestCase
             $this->app->make(EmbeddingManager::class),
             $store,
             new SimpleTextChunker(size: 120, overlap: 20),
+            $this->app->make(ChunkContentPolicy::class),
         );
 
         $result = $ingestor->ingest(
@@ -119,6 +123,7 @@ final class RagIngestorTest extends TestCase
             $this->app->make(EmbeddingManager::class),
             $store,
             new SimpleTextChunker(size: 120, overlap: 20),
+            $this->app->make(ChunkContentPolicy::class),
         );
         $filter = RagFilter::collection('docs')->forUser(2);
 
@@ -137,10 +142,19 @@ final class RagIngestorTest extends TestCase
 
         $this->assertSame($first->chunkCount, $second->chunkCount);
 
-        $hits = $store->search($filter, self::QUERY, 100, -1.0);
+        $hits = $this->retriever($store)->search('query', $filter, userId: 2, module: 'assistant');
 
         $this->assertCount($second->chunkCount, $hits, 'Re-ingestion leaves no duplicates.');
         $this->assertStringContainsString('Second version', $hits[0]->chunk->text, 'The new text replaced the old.');
+    }
+
+    private function retriever(InMemoryVectorStore $store): RagRetriever
+    {
+        return new RagRetriever(
+            $this->app->make(EmbeddingManager::class),
+            $store,
+            $this->app->make(ChunkContentPolicy::class),
+        );
     }
 
     public function test_ingest_without_embeddings_provider_fails_loudly(): void
@@ -167,6 +181,7 @@ final class RagIngestorTest extends TestCase
             $this->app->make(EmbeddingManager::class),
             $store,
             new SimpleTextChunker(size: 120, overlap: 20),
+            $this->app->make(ChunkContentPolicy::class),
         );
         $filter = RagFilter::collection('docs')->forUser(4);
 
@@ -199,6 +214,7 @@ final class RagIngestorTest extends TestCase
             $this->app->make(EmbeddingManager::class),
             $store,
             new SimpleTextChunker(size: 500, overlap: 20),
+            $this->app->make(ChunkContentPolicy::class),
         );
 
         $ingestor->ingest(

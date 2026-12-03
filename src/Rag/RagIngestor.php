@@ -19,7 +19,8 @@ use HomeSide\AiAgents\Rag\Contracts\VectorStore;
  * Idempotent per document key: re-ingesting a document replaces exactly
  * that document's chunks within the filter's scope, stamped with the
  * embedding profile fingerprint that produced them — the space identity
- * retrieval later refuses to mix.
+ * retrieval later refuses to mix. Chunk text follows the content-mode
+ * policy (ChunkContentPolicy) before it reaches any store.
  */
 final class RagIngestor
 {
@@ -27,6 +28,7 @@ final class RagIngestor
         private readonly EmbeddingManager $embeddings,
         private readonly VectorStore $store,
         private readonly Chunker $chunker,
+        private readonly ChunkContentPolicy $contentPolicy,
     ) {}
 
     /**
@@ -76,9 +78,18 @@ final class RagIngestor
 
         $fingerprint = $result->profile->fingerprint;
 
+        // Content-mode discipline runs BEFORE the store: external vector
+        // stores receive the transformed text, never a plaintext side
+        // channel around the host's retention ceiling.
+        $contentMode = $this->contentPolicy->resolveMode($result->profile->privacyLevel);
+
         $embedded = [];
         foreach ($chunks as $i => $chunk) {
-            $embedded[] = $chunk->embedded($result->embeddings[$i], $fingerprint);
+            $embedded[] = $this->contentPolicy->apply(
+                $chunk->embedded($result->embeddings[$i], $fingerprint),
+                $contentMode,
+                $userId,
+            );
         }
 
         $ids = $this->store->upsert($filter, $embedded);
@@ -90,6 +101,7 @@ final class RagIngestor
             dimensions: $result->dimensions,
             inputTokens: $result->usage['inputTokens'] ?? 0,
             outputTokens: $result->usage['outputTokens'] ?? 0,
+            contentMode: $contentMode,
         );
     }
 }

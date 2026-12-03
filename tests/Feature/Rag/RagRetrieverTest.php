@@ -11,6 +11,7 @@ use HomeSide\AiAgents\Models\AiProvider;
 use HomeSide\AiAgents\Models\AiProviderModel;
 use HomeSide\AiAgents\Providers\DynamicProviderRegistrar;
 use HomeSide\AiAgents\Providers\ProviderModelDefaults;
+use HomeSide\AiAgents\Rag\ChunkContentPolicy;
 use HomeSide\AiAgents\Rag\Chunking\SimpleTextChunker;
 use HomeSide\AiAgents\Rag\RagDocument;
 use HomeSide\AiAgents\Rag\RagFilter;
@@ -43,6 +44,7 @@ final class RagRetrieverTest extends TestCase
         $this->retriever = new RagRetriever(
             $this->app->make(EmbeddingManager::class),
             $this->store,
+            $this->app->make(ChunkContentPolicy::class),
         );
     }
 
@@ -97,6 +99,7 @@ final class RagRetrieverTest extends TestCase
             $this->app->make(EmbeddingManager::class),
             $this->store,
             new SimpleTextChunker(size: 500, overlap: 0),
+            $this->app->make(ChunkContentPolicy::class),
         ))->ingest(
             new RagDocument($document, $text),
             RagFilter::collection('docs')->forUser(1),
