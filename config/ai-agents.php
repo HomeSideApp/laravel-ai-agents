@@ -675,6 +675,24 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Evals (quality regression for agents)
+    |--------------------------------------------------------------------------
+    |
+    | Scripted dataset runs through AiAgentManager (docs/evals/design.md).
+    | Each recorded run is flagged in metadata (eval.dataset / eval.case_id)
+    | so evaluator spend is distinguishable from user spend.
+    |
+    | min_pass_rate: floor below which ai-agents:evals:run exits non-zero
+    | (a per-call --min-pass-rate overrides it).
+    |
+    */
+
+    'evals' => [
+        'min_pass_rate' => (float) env('AI_AGENTS_EVALS_MIN_PASS_RATE', 0.8),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Retrieval-Augmented Generation (RAG)
     |--------------------------------------------------------------------------
     |

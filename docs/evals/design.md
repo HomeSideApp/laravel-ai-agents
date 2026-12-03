@@ -1,8 +1,7 @@
 # Evals
 
-Status: **proposed**. Feature 2 of three approved roadmap features (RAG done,
-Workflow next). This document proposes the design; implementation follows it
-task by task (see each commit in `feat(evals): ...`).
+Status: **implemented** in `src/Evaluation` and `src/Console/Commands/RunEvalsCommand.php`.
+Feature 2 of three approved roadmap features (RAG done, Workflow next).
 
 ## Why this exists
 
@@ -36,8 +35,11 @@ execution recording.
 `Assertion` — evaluates one resolved case against the package's execution
 result DTO: `evaluate(EvalCase $case, AiExecutionResultData $result):
 AssertionResult`. Assertions are pure logic on hydrated values; they never
-call providers, so they are trivially testable. The runner composes them
-per dataset (every assertion runs unless the run errored).
+call providers, so they are trivially testable. Each case's assertion-shaped
+`expected` payload builds its own built-in set (`contains`, `contains_all`,
+`not_contains`, `equals`, `regex`, `max_tokens` via `AssertionKind`), merged
+with a global `AssertionSet` for custom additions and judges. `null`
+expectations in `AssertStructured` mark a field optional (never asserted).
 
 ### Built-in assertions (day 1)
 
@@ -79,7 +81,6 @@ prints a compact table (case, status, failing assertions), plus totals;
 exit code 1 when the pass rate is below `min_pass_rate` (config
 `ai-agents.evals.min_pass_rate`, default 0.8). JSON output flag for CI
 (`--json`).
-
 ### Store integration (from RAG)
 
 Eval datasets may reference a rag collection as context source, mirroring

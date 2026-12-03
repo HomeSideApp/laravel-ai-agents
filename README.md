@@ -1012,6 +1012,28 @@ collections to search; the query arrives from the execution context
 (`rag_query`), hits keep document key + score for attribution, and the agent's
 `maxContextTokens` budget still governs the composed prompt.
 
+## Evals (quality regression)
+
+Scripted dataset runs measure agent quality through the same execution gates
+as user traffic — provider resolution, privacy, firewall and recording all
+apply (full design in [`docs/evals/design.md`](docs/evals/design.md)).
+
+Datasets are JSON or PHP files of cases; each case's assertion-shaped
+`expected` payload builds its checks (`contains`, `contains_all`,
+`not_contains`, `equals`, `regex`, `max_tokens`), and a global assertion set
+carries custom assertions or the LLM `JudgeAssertion` (explicit judge agent
+key, rubric, threshold). Every run is recorded and flagged in metadata
+(`eval.dataset`, `eval.case_id`) so evaluator spend is distinguishable from
+user spend.
+
+```bash
+php artisan ai-agents:evals:run datasets/recipes-smoke.json \
+  --agent=recipes.generator --user=1 --min-pass-rate=0.8 --json
+```
+
+Exit code is non-zero below the pass-rate floor
+(`ai-agents.evals.min_pass_rate`, default 0.8), so CI gates on quality.
+
 ## Conversation memory
 
 Agents that declare memory through Laravel AI's native
