@@ -579,8 +579,8 @@ return [
     | timeout: per-request timeout in seconds.
     | batch_size: maximum inputs per request advertised to callers.
     |
-    | The package never stores vectors: MariaDB VECTOR, pgvector, Qdrant...
-    | are the host's choice.
+    | Vector storage lives in the package's own RAG layer — see the
+    | 'rag' section below and docs/rag/design.md.
     |
     */
 

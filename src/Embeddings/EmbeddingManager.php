@@ -18,8 +18,9 @@ use Laravel\Ai\Responses\EmbeddingsResponse;
  * Knows nothing about semantic memory: it resolves an embedding PROFILE
  * (provider + model + dimensions + options + fingerprint) through
  * {@see EmbeddingProfileResolver}, validates the result shape and returns a
- * plain DTO. Vector storage (MariaDB VECTOR, pgvector, Qdrant...) is the
- * host's concern, so the package never assumes a specific backend.
+ * plain DTO. Vector storage lives in the package's own RAG layer
+ * (src/Rag, docs/rag/design.md): drivers consume {@see EmbeddingResultData}
+ * through their profile fingerprints and never resolve providers.
  *
  * The profile — never a re-implemented copy of provider/model/privacy
  * resolution — is what drives the call. Uses Laravel AI's own Embeddings API

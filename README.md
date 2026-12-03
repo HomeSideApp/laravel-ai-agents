@@ -962,6 +962,56 @@ lock just before deleting it and skips any row whose timestamp was refreshed
 after the candidate scan — closing the race between "continue" and "prune"
 without holding a transaction during the model call.
 
+## Retrieval-Augmented Generation (RAG)
+
+The package owns first-party retrieval: chunking, embedding through the same
+provider resolution and privacy gates as agents, vector storage with pgvector,
+Qdrant and Pinecone drivers, and agent-context integration — full design in
+[`docs/rag/design.md`](docs/rag/design.md).
+
+Chunk text is user content: the host's retention ceiling
+(`ai-agents.logging.retention`) applies exactly like run content, BEFORE the
+text reaches any store (an external vector store can never become a plaintext
+side channel). Stored chunk text is encrypted by default under the owning
+user's DEK; retrieval decrypts transparently, and crypto-shredding a user
+invalidates their chunk text like their runs.
+
+Ingest is idempotent per document key and every chunk is stamped with its
+embedding profile fingerprint; retrieval embedded in a different space raises
+`RagIndexFingerprintMismatchException` instead of silently returning
+wrong-space results.
+
+```php
+use HomeSide\AiAgents\Rag\{RagDocument, RagFilter, RagIngestor, RagRetriever};
+use HomeSide\AiAgents\Rag\Chunking\SimpleTextChunker;
+use HomeSide\AiAgents\Rag\VectorStores\PgVectorVectorStore;
+
+$ingestor = new RagIngestor(
+    app(EmbeddingManager::class),
+    new PgVectorVectorStore,              // or QdrantVectorStore / PineconeVectorStore
+    new SimpleTextChunker(size: 900, overlap: 120),
+    app(ChunkContentPolicy::class),
+);
+
+$ingestor->ingest(
+    new RagDocument('recipe-42', $documentText),
+    RagFilter::collection('recipes')->forUser($user->id),
+    userId: $user->id,
+    module: 'assistant',
+);
+
+$hits = (new RagRetriever(app(EmbeddingManager::class), new PgVectorVectorStore, app(ChunkContentPolicy::class)))
+    ->search('quick dinner ideas', RagFilter::collection('recipes')->forUser($user->id),
+        userId: $user->id, module: 'assistant');
+```
+
+Agents retrieve through the bundled context provider: declare the `rag` key
+via `contextProviders()` and register
+[`RagContextProvider`](src/Context/Providers/RagContextProvider.php) with the
+collections to search; the query arrives from the execution context
+(`rag_query`), hits keep document key + score for attribution, and the agent's
+`maxContextTokens` budget still governs the composed prompt.
+
 ## Conversation memory
 
 Agents that declare memory through Laravel AI's native

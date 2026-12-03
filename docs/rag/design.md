@@ -1,8 +1,8 @@
 # RAG
 
-Status: **proposed**. One of three approved roadmap features, alongside Evals and
-Workflow. This document proposes the design; implementation follows it task by
-task (see each commit in `feat(rag): ...`).
+Status: **implemented** in `src/Rag` and `src/Context/Providers/RagContextProvider.php`,
+with pgvector, Qdrant and Pinecone drivers sharing one conformance suite.
+One of three approved roadmap features, alongside Evals and Workflow.
 
 ## Why this exists
 
@@ -89,8 +89,8 @@ never reads host disks or extracts PDFs itself.
   the profile that produced the stored vectors in that scope. A stale index
   (fingerprint mismatch, model or dimensions changed) is a structured error,
   never silently degraded results: query with a different embedding space than
-  the index is wrong by construction. Re-embedding is explicit (`ai:rag:reindex`
-  per document scope).
+  the index is wrong by construction. Re-embedding is explicit (re-ingest the
+  affected documents; see the config/commands section)
 
 ### Privacy of stored chunk text
 
@@ -121,10 +121,12 @@ bypasses the retention ceiling.
 
 ### Configuration and commands
 
-`config('ai-agents.rag')`: stores (name → factory), default chunking, default
-k/score thresholds, content policy mapping. Publishing under
-`ai-agents-rag-migrations` follows the existing tag scheme. One command in day
-one: `ai:rag:reindex` (scope: collection or document key).
+`config('ai-agents.rag')`: stores (name → driver + options), default chunking,
+default k/score thresholds, content policy mapping. Migrations ship inside the
+existing `ai-agents-scoped-migrations` / `ai-agents-migrations` tags; no
+dedicated tag was needed. No `ai:rag:reindex` command shipped: document loaders
+are the host's concern, so re-indexing a document IS re-ingesting it — the
+package would otherwise need to re-implement host-side document sourcing.
 
 ## Non-goals in this iteration
 
