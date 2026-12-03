@@ -18,6 +18,27 @@ use InvalidArgumentException;
 final class DefinitionValidator
 {
     /**
+     * The content fingerprint of the definition: one line per node with
+     * key, class and declared requirements. Two definitions that differ
+     * in ANY node have different fingerprints (drift refusal).
+     *
+     * @param  list<WorkflowNode>  $nodes
+     * @return list<string> Fingerprint lines, execution order.
+     */
+    public function fingerprint(array $nodes): array
+    {
+        $lines = [];
+
+        foreach ($this->validate($nodes) as $index => $key) {
+            $node = $nodes[$index];
+
+            $lines[] = $key.':'.get_class($node).':'.implode(',', $node->requires());
+        }
+
+        return $lines;
+    }
+
+    /**
      * @param  list<WorkflowNode>  $nodes
      * @return list<string> Ordered unique node keys (the execution plan).
      */

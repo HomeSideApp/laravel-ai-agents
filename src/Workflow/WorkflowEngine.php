@@ -44,7 +44,7 @@ final class WorkflowEngine
     ): AiWorkflowRun {
         $plan = $this->validator->validate($definition->nodes());
         $nodes = $this->nodesOf($definition);
-        $hash = self::planHash($plan);
+        $hash = self::planHash($this->validator->fingerprint($definition->nodes()));
 
         $attributes = [
             'user_id' => $userId,
@@ -88,7 +88,7 @@ final class WorkflowEngine
 
         $plan = $this->validator->validate($definition->nodes());
 
-        if (self::planHash($plan) !== $run->definition_hash) {
+        if (self::planHash($this->validator->fingerprint($definition->nodes())) !== $run->definition_hash) {
             throw new RuntimeException(sprintf(
                 'Definition [%s] changed since run [%s] started (hash mismatch); refusing to resume.',
                 $definition->key(),
