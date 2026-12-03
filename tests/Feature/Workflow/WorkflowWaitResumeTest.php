@@ -81,6 +81,11 @@ final class WorkflowWaitResumeTest extends TestCase
                 return 'test.hitl';
             }
 
+            public function version(): int
+            {
+                return 1;
+            }
+
             public function nodes(): array
             {
                 return $this->nodes;
@@ -135,6 +140,11 @@ final class WorkflowWaitResumeTest extends TestCase
             public function key(): string
             {
                 return 'test.hitl';
+            }
+
+            public function version(): int
+            {
+                return 1;
             }
 
             public function nodes(): array

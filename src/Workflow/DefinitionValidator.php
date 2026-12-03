@@ -25,9 +25,9 @@ final class DefinitionValidator
      * @param  list<WorkflowNode>  $nodes
      * @return list<string> Fingerprint lines, execution order.
      */
-    public function fingerprint(array $nodes): array
+    public function fingerprint(array $nodes, int $version = 1): array
     {
-        $lines = [];
+        $lines = [':version:'.$version];
 
         foreach ($this->validate($nodes) as $index => $key) {
             $node = $nodes[$index];

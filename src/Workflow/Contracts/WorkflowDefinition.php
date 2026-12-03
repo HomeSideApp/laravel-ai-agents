@@ -19,6 +19,15 @@ interface WorkflowDefinition
     public function key(): string;
 
     /**
+     * Semantic version of the definition: increment it whenever the
+     * BEHAVIOUR of any node changed (its code), even when the structure
+     * did not. The version participates in the run's definition hash, so
+     * resuming an in-flight run against changed node code is refused:
+     * structural drift alone is not the whole story.
+     */
+    public function version(): int;
+
+    /**
      * Ordered nodes (sequential execution day one).
      *
      * @return list<WorkflowNode>

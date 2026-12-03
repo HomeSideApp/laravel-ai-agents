@@ -43,6 +43,11 @@ final class WorkflowEngineTest extends TestCase
                 return 'test.pipeline';
             }
 
+            public function version(): int
+            {
+                return 1;
+            }
+
             public function nodes(): array
             {
                 return $this->nodes;
