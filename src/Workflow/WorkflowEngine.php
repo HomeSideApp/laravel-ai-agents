@@ -1,0 +1,328 @@
+<?php
+
+declare(strict_types=1);
+
+namespace HomeSide\AiAgents\Workflow;
+
+use HomeSide\AiAgents\Models\AiWorkflowEvent;
+use HomeSide\AiAgents\Models\AiWorkflowRun;
+use HomeSide\AiAgents\Workflow\Contracts\WorkflowDefinition;
+use HomeSide\AiAgents\Workflow\Contracts\WorkflowNode;
+use HomeSide\AiAgents\Workflow\Envelope\WorkflowEnvelope;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
+
+/**
+ * The step machine over DB-backed runs (sequential day one).
+ *
+ * Each node's commit is one transaction — envelope (state + pointer)
+ * plus the transition event — so the run advances or does not. A crash
+ * before the commit leaves the previous checkpoint intact and the node
+ * re-executes on resume (nodes must be idempotent). Waits pause the run;
+ * resume applies the payload to the waiting key and continues.
+ */
+final class WorkflowEngine
+{
+    public function __construct(
+        private readonly DefinitionValidator $validator,
+        private readonly WorkflowStatePolicy $statePolicy,
+    ) {}
+
+    /**
+     * Start a run: validate the plan, persist the run row and drive it
+     * synchronously until completion or the first pause.
+     *
+     * @param  array<string, mixed>  $initialState
+     */
+    public function start(
+        WorkflowDefinition $definition,
+        int|string|null $userId,
+        int|string|null $tenantId = null,
+        array $initialState = [],
+    ): AiWorkflowRun {
+        $plan = $this->validator->validate($definition->nodes());
+        $nodes = $this->nodesOf($definition);
+        $hash = self::planHash($plan);
+
+        $attributes = [
+            'user_id' => $userId,
+            'definition_key' => $definition->key(),
+            'definition_hash' => $hash,
+            'status' => AiWorkflowRun::STATUS_RUNNING,
+            'node_key' => $plan[0],
+            'step_index' => 0,
+            'state' => $this->statePolicy->apply(
+                new WorkflowEnvelope(WorkflowEnvelope::SCHEMA, $initialState, 0)->toJson(),
+                $userId ?? 0,
+                $this->statePolicy->resolveMode(null),
+            ),
+            'metadata' => ['nodes' => $plan],
+        ];
+
+        if ($tenantId !== null) {
+            $attributes['tenant_id'] = $tenantId;
+        }
+
+        $run = AiWorkflowRun::create($attributes);
+
+        $this->logEvent($run->refresh(), 'started', $plan[0], 'Plan hash '.$hash);
+
+        return $this->drive($run, $nodes, $plan);
+    }
+
+    /**
+     * Resume a run: applies the resume payload to the active wait key
+     * (when the run is paused with one) and continues driving the plan.
+     *
+     * @param  mixed  $payload  Stored at the wait key; nodes read it as state.
+     */
+    public function resume(string $runId, WorkflowDefinition $definition, mixed $payload = null): AiWorkflowRun
+    {
+        $run = AiWorkflowRun::query()->findOrFail($runId);
+
+        if (! in_array($run->status, [AiWorkflowRun::STATUS_RUNNING, AiWorkflowRun::STATUS_PAUSED], true)) {
+            throw new InvalidArgumentException(sprintf('Run [%s] is not resumable in status [%s].', $runId, $run->status));
+        }
+
+        $plan = $this->validator->validate($definition->nodes());
+
+        if (self::planHash($plan) !== $run->definition_hash) {
+            throw new RuntimeException(sprintf(
+                'Definition [%s] changed since run [%s] started (hash mismatch); refusing to resume.',
+                $definition->key(),
+                $run->id,
+            ));
+        }
+
+        $nodes = $this->nodesOf($definition);
+
+        if ($run->status === AiWorkflowRun::STATUS_PAUSED) {
+            if ($run->wait_key === null) {
+                throw new InvalidArgumentException(sprintf('Run [%s] is paused without an active wait.', $runId));
+            }
+
+            $envelope = $this->envelopeOf($run);
+            $waitKey = (string) $run->wait_key;
+            $envelope = new WorkflowEnvelope(
+                $envelope->schema,
+                array_merge($envelope->state, [$waitKey => $payload]),
+                $envelope->stepIndex,
+                null,
+                $envelope->nodeKey,
+            );
+
+            $this->commitEnvelope($run, $envelope, 'resumed', sprintf('Wait [%s] resolved.', $waitKey));
+        }
+
+        return $this->drive($run->refresh(), $nodes, $plan);
+    }
+
+    /**
+     * Cancel: idempotent; only running/paused are cancellable.
+     */
+    public function cancel(string $runId): AiWorkflowRun
+    {
+        $run = AiWorkflowRun::query()->findOrFail($runId);
+
+        if (in_array($run->status, [AiWorkflowRun::STATUS_OK, AiWorkflowRun::STATUS_ERROR, AiWorkflowRun::STATUS_CANCELLED], true)) {
+            return $run->refresh();
+        }
+
+        DB::transaction(function () use ($run): void {
+            $run->status = AiWorkflowRun::STATUS_CANCELLED;
+            $run->save();
+
+            $this->logEvent($run->refresh(), 'cancelled', $run->node_key, 'Cancelled by operator.');
+        });
+
+        return $run->refresh();
+    }
+
+    /**
+     * Drive from the run's pointer until a terminal status or a pause.
+     *
+     * @param  array<string, WorkflowNode>  $nodes
+     * @param  list<string>  $plan
+     */
+    private function drive(AiWorkflowRun $run, array $nodes, array $plan): AiWorkflowRun
+    {
+        $envelope = $this->envelopeOf($run);
+
+        while ($envelope->stepIndex < count($plan)) {
+            $nodeKey = (string) $plan[$envelope->stepIndex];
+            $node = $nodes[$nodeKey] ?? throw new InvalidArgumentException(
+                sprintf('Run [%s] drift: node [%s] is not in the active definition.', $run->id, $nodeKey),
+            );
+
+            $context = new WorkflowContext(
+                $run->id,
+                $run->definition_key,
+                $envelope->state,
+                $run->user_id,
+                $run->tenant_id,
+            );
+
+            try {
+                $outcome = $node->execute($context)->for($nodeKey);
+            } catch (Throwable $e) {
+                // Crash pointer discipline: the exception left the run's
+                // last checkpoint intact; mark the run error + event.
+                DB::transaction(function () use ($run, $nodeKey, $e): void {
+                    $run->status = AiWorkflowRun::STATUS_ERROR;
+                    $run->error_message = mb_substr($e->getMessage(), 0, 500);
+                    $run->save();
+
+                    $this->logEvent($run->refresh(), 'error', $nodeKey, $e->getMessage());
+                });
+
+                throw $e;
+            }
+
+            if ($outcome instanceof WaitFor) {
+                $this->pause($run, $envelope, $outcome);
+
+                return $run->refresh();
+            }
+
+            if ($outcome instanceof Fail) {
+                DB::transaction(function () use ($run, $nodeKey, $outcome): void {
+                    $run->status = AiWorkflowRun::STATUS_ERROR;
+                    $run->error_message = $outcome->message;
+                    $run->save();
+
+                    $this->logEvent($run->refresh(), 'error', $nodeKey, $outcome->message);
+                });
+
+                return $run->refresh();
+            }
+
+            if ($outcome instanceof StateChange) {
+                $envelope = new WorkflowEnvelope(
+                    $envelope->schema,
+                    array_merge($envelope->state, $outcome->changes),
+                    $envelope->stepIndex + 1,
+                    $envelope->wait,
+                    $nodeKey,
+                );
+
+                $this->commitEnvelope($run, $envelope, 'step_completed', null);
+                $run->refresh();
+            }
+        }
+
+        DB::transaction(function () use ($run): void {
+            $run->status = AiWorkflowRun::STATUS_OK;
+            $run->save();
+
+            $this->logEvent($run->refresh(), 'completed', $run->node_key, 'All plan steps completed.');
+        });
+
+        return $run->refresh();
+    }
+
+    /**
+     * Persist the pause inside one transaction: wait record + pointer
+     * unchanged (the waiting node re-executes with the resume payload).
+     */
+    private function pause(AiWorkflowRun $run, WorkflowEnvelope $envelope, WaitFor $wait): void
+    {
+        DB::transaction(function () use ($run, $wait): void {
+            $run->status = AiWorkflowRun::STATUS_PAUSED;
+            $run->wait_key = $wait->resumeKey;
+            $run->wait_prompt = $wait->prompt;
+            $run->save();
+
+            $this->logEvent($run->refresh(), 'paused', $wait->nodeKey, sprintf('Wait [%s].', $wait->resumeKey));
+        });
+    }
+
+    /**
+     * One transaction: checkpoint (envelope + pointer) + event.
+     */
+    private function commitEnvelope(AiWorkflowRun $run, WorkflowEnvelope $envelope, string $eventType, ?string $message): void
+    {
+        DB::transaction(function () use ($run, $envelope, $eventType, $message): void {
+            $serialized = $envelope->toJson();
+
+            $run->node_key = $envelope->nodeKey ?? $run->node_key;
+            $run->step_index = $envelope->stepIndex;
+            $run->state = $this->statePolicy->apply(
+                $serialized,
+                $run->user_id ?? 0,
+                $this->statePolicy->resolveMode(null),
+            );
+
+            if ($envelope->wait !== null) {
+                $run->wait_key = $envelope->wait['resume_key'];
+                $run->wait_prompt = $envelope->wait['prompt'];
+            } else {
+                $run->wait_key = null;
+                $run->wait_prompt = null;
+            }
+
+            $run->save();
+
+            $this->logEvent($run->refresh(), $eventType, $envelope->nodeKey, $message);
+        });
+    }
+
+    private function markErrored(AiWorkflowRun $run, string $nodeKey, Throwable $e): void
+    {
+        DB::transaction(function () use ($run, $nodeKey, $e): void {
+            $run->status = AiWorkflowRun::STATUS_ERROR;
+            $run->error_message = mb_substr($e->getMessage(), 0, 500);
+            $run->save();
+
+            $this->logEvent($run->refresh(), 'error', $nodeKey, $e->getMessage());
+        });
+    }
+
+    /**
+     * The persisted envelope, content-mode reversed for the run owner.
+     */
+    private function envelopeOf(AiWorkflowRun $run): WorkflowEnvelope
+    {
+        $json = $this->statePolicy->reveal($run->state, $run->user_id ?? 0);
+
+        return WorkflowEnvelope::fromJson($json !== '' ? $json : (new WorkflowEnvelope(WorkflowEnvelope::SCHEMA, [], 0))->toJson());
+    }
+
+    /**
+     * Nodes of the plan a crashed/paused run belongs to.
+     *
+     * @return array<string, WorkflowNode>
+     */
+    private function nodesOf(WorkflowDefinition $definition): array
+    {
+        $nodes = [];
+
+        foreach ($definition->nodes() as $node) {
+            $nodes[$node->key()] = $node;
+        }
+
+        return $nodes;
+    }
+
+    private function logEvent(AiWorkflowRun $run, string $type, ?string $nodeKey, ?string $message): void
+    {
+        AiWorkflowEvent::create([
+            'ai_workflow_run_id' => $run->id,
+            'type' => $type,
+            'node_key' => $nodeKey,
+            'state_hash' => hash('sha256', (string) $run->state),
+            'message' => $message === null ? null : mb_substr($message, 0, 500),
+        ]);
+    }
+
+    /**
+     * The content hash of a node plan (definition drift refusal).
+     *
+     * @param  list<string>  $plan
+     */
+    public static function planHash(array $plan): string
+    {
+        return hash('sha256', implode('|', $plan));
+    }
+}
