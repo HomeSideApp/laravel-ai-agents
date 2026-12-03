@@ -673,4 +673,63 @@ return [
         // 'my_custom_pattern' => '/host-specific\s+phrase/i',
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Retrieval-Augmented Generation (RAG)
+    |--------------------------------------------------------------------------
+    |
+    | First-party retrieval layer: vector stores, chunking, ingest and
+    | retrieval (docs/rag/design.md). Embeddings always resolve a profile
+n
+    | (provider, model, dimensions, fingerprint) through EmbeddingManager —
+    | the same privacy and tenancy gates as agents, so no new resolution
+    | path exists and an external store can never bypass provider policy.
+    |
+    | stores: named store configs (driver + driver options). A store's
+    | privacy level comes from its driver/options and is validated against
+    | the agent's requiredPrivacyLevel at retrieval time.
+    |
+    | chunking: defaults used when the caller does not supply a Chunker.
+    |
+    | retrieval: default k and similarity floor when the caller does not
+    | specify them (1.0 == identical direction, higher is more relevant).
+    |
+    */
+
+    'rag' => [
+        'stores' => [
+            'default' => env('AI_AGENTS_RAG_STORE', 'pgvector'),
+
+            'pgvector' => [
+                'driver' => 'pgvector',
+                'connection' => env('AI_AGENTS_RAG_PGVECTOR_CONNECTION'),
+            ],
+
+            'qdrant' => [
+                'driver' => 'qdrant',
+                'url' => env('AI_AGENTS_RAG_QDRANT_URL', 'http://127.0.0.1:6333'),
+                'api_key' => env('AI_AGENTS_RAG_QDRANT_API_KEY'),
+                'timeout' => (int) env('AI_AGENTS_RAG_QDRANT_TIMEOUT', 15),
+            ],
+
+            'pinecone' => [
+                'driver' => 'pinecone',
+                'host' => env('AI_AGENTS_RAG_PINECONE_HOST'),
+                'api_key' => env('AI_AGENTS_RAG_PINECONE_API_KEY'),
+                'timeout' => (int) env('AI_AGENTS_RAG_PINECONE_TIMEOUT', 15),
+            ],
+        ],
+
+        'chunking' => [
+            'driver' => env('AI_AGENTS_RAG_CHUNKER', 'simple'),
+            'size' => (int) env('AI_AGENTS_RAG_CHUNK_SIZE', 900),
+            'overlap' => (int) env('AI_AGENTS_RAG_CHUNK_OVERLAP', 120),
+        ],
+
+        'retrieval' => [
+            'default_k' => (int) env('AI_AGENTS_RAG_DEFAULT_K', 6),
+            'min_score' => (float) env('AI_AGENTS_RAG_MIN_SCORE', 0.0),
+        ],
+    ],
+
 ];
