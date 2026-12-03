@@ -22,6 +22,14 @@ class DummyAgent implements DomainAgent
     public ?PrivacyLevel $requiredPrivacyLevel = null;
 
     /**
+     * Context provider keys the dummy declares; tests set it when they
+     * exercise ContextBuilder wiring.
+     *
+     * @var list<string>|null
+     */
+    public ?array $contextProvidersReturnValue = null;
+
+    /**
      * The canonical key this dummy registers under.
      */
     public function key(): string
@@ -76,7 +84,7 @@ class DummyAgent implements DomainAgent
      */
     public function contextProviders(): array
     {
-        return [];
+        return $this->contextProvidersReturnValue ?? [];
     }
 
     /**

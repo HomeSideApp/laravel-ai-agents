@@ -115,7 +115,17 @@ final class RagIngestorTest extends TestCase
 
     public function test_reingest_replaces_the_document_without_duplicates(): void
     {
-        Embeddings::fake();
+        // Deterministic vectors: with the default random fake a query can
+        // score under min_score by chance (suite-order dependent).
+        Embeddings::fake(function (EmbeddingsPrompt $prompt) {
+            $count = count($prompt->inputs);
+
+            return new EmbeddingsResponse(
+                array_fill(0, $count, [1.0, 0.0, 0.0, 0.0]),
+                new Usage,
+                new Meta('fake', 'fake-model'),
+            );
+        });
         $this->makeProviderWithEmbeddings();
 
         $store = new InMemoryVectorStore;
