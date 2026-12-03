@@ -714,6 +714,9 @@ n
                 'url' => env('AI_AGENTS_RAG_QDRANT_URL', 'http://127.0.0.1:6333'),
                 'api_key' => env('AI_AGENTS_RAG_QDRANT_API_KEY'),
                 'timeout' => (int) env('AI_AGENTS_RAG_QDRANT_TIMEOUT', 15),
+                // Qdrant has no untyped vectors: the collection is created
+                // with this fixed dimension on first use.
+                'dimensions' => env('AI_AGENTS_RAG_QDRANT_DIMENSIONS'),
             ],
 
             'pinecone' => [
