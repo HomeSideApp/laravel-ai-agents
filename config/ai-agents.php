@@ -703,6 +703,10 @@ n
             'pgvector' => [
                 'driver' => 'pgvector',
                 'connection' => env('AI_AGENTS_RAG_PGVECTOR_CONNECTION'),
+                // Fixed dimension for the ai_rag_chunks vector column: a
+                // typed column gets an HNSW cosine index, an untyped one
+                // accepts mixed profiles but scans sequentially.
+                'dimensions' => env('AI_AGENTS_RAG_PGVECTOR_DIMENSIONS'),
             ],
 
             'qdrant' => [
