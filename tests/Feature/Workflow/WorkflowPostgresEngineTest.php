@@ -17,7 +17,6 @@ use HomeSide\AiAgents\Workflow\WorkflowContext;
 use HomeSide\AiAgents\Workflow\WorkflowEngine;
 use HomeSide\AiAgents\Workflow\WorkflowStatePolicy;
 use Illuminate\Foundation\Application;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 
 use function getenv;
@@ -32,115 +31,6 @@ use function getenv;
  */
 final class WorkflowPostgresEngineTest extends TestCase
 {
-    use DatabaseTransactions;
-
-    private static bool $migrated = false;
-
-    /**
-     * Replace RefreshDatabase's fresh-run with our own bootstrap: the
-     * package's full fresh migration currently trips an unrelated
-     * proposal migration on a fresh Postgres database, so this class
-     * rolls its own tables and wraps each test in one transaction.
-     */
-    public function refreshDatabase(): void
-    {
-        // Skips happen before any connection needs to exist (the trait's
-        // refresh runs us before our own skip guard, so stay inert here).
-        if (! self::dsn()) {
-            return;
-        }
-
-        self::bootstrapTables();
-
-        $this->beginDatabaseTransaction();
-    }
-
-    private static function bootstrapTables(): void
-    {
-        if (self::$migrated) {
-            return;
-        }
-
-        // Same bootstrap pattern as the RAG pgvec conformance: raw create
-        // of the tables this feature needs (full fresh migration trips an
-        // unrelated proposal migration on fresh pg, recorded as a
-        // follow-up). Keys and users tables back the state policy.
-        $conn = DB::connection(self::connectionName());
-
-        $conn->statement(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS workflow_test_users (
-                id bigserial PRIMARY KEY,
-                name varchar(255) NOT NULL,
-                email varchar(255) NOT NULL UNIQUE
-            )
-        SQL);
-        $conn->statement(
-            "INSERT INTO workflow_test_users (id, name, email) VALUES (7, 'Eval User', 'eval@example.test') "
-            .'ON CONFLICT (id) DO NOTHING',
-        );
-
-        $conn->statement(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS ai_user_content_keys (
-                id uuid PRIMARY KEY,
-                "user_id" bigint NOT NULL UNIQUE REFERENCES workflow_test_users(id) ON DELETE CASCADE,
-                wrapped_dek text NOT NULL,
-                key_version smallint NOT NULL DEFAULT 1,
-                shredded_at timestamp NULL,
-                created_at timestamp NULL,
-                updated_at timestamp NULL
-            )
-        SQL);
-        $conn->statement(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS ai_workflow_runs (
-                id uuid PRIMARY KEY,
-                user_id bigint NULL REFERENCES workflow_test_users(id) ON DELETE SET NULL,
-                definition_key varchar(255) NOT NULL,
-                definition_hash varchar(64) NOT NULL,
-                status varchar(24) NOT NULL DEFAULT 'running',
-                node_key varchar(255) NULL,
-                step_index smallint NOT NULL DEFAULT 0,
-                state text NULL,
-                content_mode varchar(255) NOT NULL DEFAULT 'encrypted',
-                wait_key varchar(255) NULL,
-                wait_prompt text NULL,
-                error_message text NULL,
-                metadata jsonb NULL,
-                created_at timestamp NULL,
-                updated_at timestamp NULL
-            )
-        SQL);
-        $conn->statement(<<<'SQL'
-            CREATE INDEX IF NOT EXISTS ai_workflow_runs_user_status_index
-                ON ai_workflow_runs (user_id, status)
-        SQL);
-        $conn->statement(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS ai_workflow_events (
-                id uuid PRIMARY KEY,
-                ai_workflow_run_id uuid NOT NULL REFERENCES ai_workflow_runs(id) ON DELETE CASCADE,
-                type varchar(32) NOT NULL,
-                node_key varchar(255) NULL,
-                state_hash varchar(64) NULL,
-                message varchar(500) NULL,
-                created_at timestamp NOT NULL
-            )
-        SQL);
-        $conn->statement(<<<'SQL'
-            CREATE INDEX IF NOT EXISTS ai_workflow_events_run_created_index
-                ON ai_workflow_events (ai_workflow_run_id, created_at)
-        SQL);
-
-        self::$migrated = true;
-    }
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        if (! self::dsn()) {
-            $this->markTestSkipped('Set AI_WORKFLOW_TEST_PG_DSN to a disposable Postgres database.');
-        }
-    }
-
     /**
      * @param  Application  $app
      */

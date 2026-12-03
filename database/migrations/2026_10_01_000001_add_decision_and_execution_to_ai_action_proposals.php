@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\Schema\Grammars\PostgresGrammar;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -112,7 +113,26 @@ return new class extends Migration
 
         if (Schema::hasColumn('ai_action_proposals', 'decided_by')) {
             Schema::table('ai_action_proposals', function (Blueprint $table): void {
-                $table->dropForeign(['decided_by']);
+                // decided_by never carried a FOREIGN KEY on Postgres (the
+                // up() builds it with foreignIdFor(...)->nullOnDelete(),
+                // which onpgsql creates a plain column + index, not a FK
+                // constraint). Dropping an unexisting constraint fails the
+                // DOWN on fresh databases, so resolve existence first.
+                if (Schema::getConnection()
+                    ->getSchemaGrammar() instanceof PostgresGrammar
+                ) {
+                    $constraintExists = (bool) Schema::getConnection()->selectOne(
+                        'SELECT 1 FROM pg_constraint WHERE conrelid = ?::regclass AND conname = ?',
+                        ['ai_action_proposals', 'ai_action_proposals_decided_by_foreign'],
+                    );
+
+                    if ($constraintExists) {
+                        $table->dropForeign(['decided_by']);
+                    }
+                } else {
+                    $table->dropForeign(['decided_by']);
+                }
+
                 $table->dropIndex(['decided_by']);
             });
         }

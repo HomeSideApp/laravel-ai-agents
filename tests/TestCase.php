@@ -52,8 +52,15 @@ abstract class TestCase extends TestbenchTestCase
     }
 
     /**
-     * Run the package migrations (and the test-support migrations) against
-     * the in-memory database before each test.
+     * Run (or, under RefreshDatabase, register) the package migrations
+     * and the test-support migrations.
+     *
+     * Registering the test-support path matters on REAL databases under
+     * RefreshDatabase's migrate:fresh: the package's user FKs target
+     * TestUser's table, so that table must be part of the migrator paths
+     * before the package migrations run (fixes a bare-Postgres failure
+     * that never showed on the in-memory sqlite suite). Under non-refresh
+     * flows this simply migrates as before.
      */
     protected function defineDatabaseMigrations(): void
     {
