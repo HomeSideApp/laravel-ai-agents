@@ -32,6 +32,12 @@ final class SdkBoundaryAgent extends DummyAgent implements AcceptsRuntimeConfigu
      */
     public string $reply = 'boundary reply';
 
+    /**
+     * When true, prompt() throws a RuntimeException, exercising the
+     * package's error recording and the runner's error precedence.
+     */
+    public bool $shouldThrow = false;
+
     public ?TextUsage $usage = null;
 
     /** @var array<string, int|float> */
@@ -55,6 +61,10 @@ final class SdkBoundaryAgent extends DummyAgent implements AcceptsRuntimeConfigu
         ?string $model = null,
         ?int $timeout = null,
     ): AgentResponse {
+        if ($this->shouldThrow) {
+            throw new \RuntimeException('simulated model failure');
+        }
+
         return new AgentResponse('test-invocation', $this->reply, $this->usage ?? new TextUsage, new Meta);
     }
 
