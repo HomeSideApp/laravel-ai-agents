@@ -7,15 +7,12 @@ namespace HomeSide\AiAgents;
 use HomeSide\AiAgents\Configuration\AgentConfigurationResolver;
 use HomeSide\AiAgents\Console\Commands\ExpireProposalsCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallDownloadCommand;
-use HomeSide\AiAgents\Security\Taint\TaintRegistry;
-use HomeSide\AiAgents\Security\Tools\ToolPolicyFindings;
-use HomeSide\AiAgents\Security\Tools\ToolPolicyManager;
-use HomeSide\AiAgents\Security\Tools\ToolPolicyResolver;
 use HomeSide\AiAgents\Console\Commands\FirewallEvaluateCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallStatusCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallTrainCommand;
 use HomeSide\AiAgents\Console\Commands\ModelsDevSyncCommand;
 use HomeSide\AiAgents\Console\Commands\PruneConversationsCommand;
+use HomeSide\AiAgents\Console\Commands\RunEvalsCommand;
 use HomeSide\AiAgents\Console\Commands\SkillsSyncCommand;
 use HomeSide\AiAgents\Console\Commands\SyncAgentsCommand;
 use HomeSide\AiAgents\Console\Commands\UsageConsolidateCommand;
@@ -65,6 +62,10 @@ use HomeSide\AiAgents\Security\LexiconPromptInspector;
 use HomeSide\AiAgents\Security\NullPromptInspector;
 use HomeSide\AiAgents\Security\PromptFirewallPipeline;
 use HomeSide\AiAgents\Security\StatisticalPromptScorer;
+use HomeSide\AiAgents\Security\Taint\TaintRegistry;
+use HomeSide\AiAgents\Security\Tools\ToolPolicyFindings;
+use HomeSide\AiAgents\Security\Tools\ToolPolicyManager;
+use HomeSide\AiAgents\Security\Tools\ToolPolicyResolver;
 use HomeSide\AiAgents\Skills\SkillRegistry;
 use HomeSide\AiAgents\Synchronizer\AgentSynchronizer;
 use HomeSide\AiAgents\Tenancy\DatabaseTenantResolver;
@@ -345,6 +346,7 @@ final class AiServiceProvider extends ServiceProvider
             SyncAgentsCommand::class,
             SkillsSyncCommand::class,
             ExpireProposalsCommand::class,
+            RunEvalsCommand::class,
         ]);
     }
 
