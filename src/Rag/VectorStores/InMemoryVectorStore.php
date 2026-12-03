@@ -32,6 +32,7 @@ final class InMemoryVectorStore implements VectorStore
     public function upsert(RagFilter $filter, array $chunks): array
     {
         $ids = [];
+        $documents = [];
 
         foreach ($chunks as $chunk) {
             if (! $chunk instanceof RagChunk) {
@@ -42,24 +43,36 @@ final class InMemoryVectorStore implements VectorStore
                 throw new InvalidArgumentException('Upsert requires embedded chunks (vector and profile fingerprint).');
             }
 
-            // A document key may only appear once per idempotent document
-            // replacement, never split across scopes: replace this
-            // document's rows inside the filter scope before storing.
-            $id = 'chunk-'.(++$this->seq);
+            $documents[$chunk->documentKey][] = $chunk;
+        }
 
-            $ids[] = $id;
+        foreach ($documents as $document => $documentChunks) {
+            // Idempotent per document within the filter's scope: re-upserting
+            // document N replaces document N's rows only — real drivers
+            // (pgvector, Qdrant) behave the same way. Drop once per document,
+            // then insert every chunk of it.
+            $this->dropInScope($filter, $document);
 
-            $this->rows[$id] = [
-                'text' => $chunk->text,
-                'metadata' => $chunk->metadata,
-                'vector' => $chunk->vector,
-                'fingerprint' => $chunk->profileFingerprint,
-                'collection' => $filter->collection,
-                'tenant' => $filter->tenantId,
-                'user' => $filter->userId,
-                'document' => $chunk->documentKey,
-                'index' => $chunk->index,
-            ];
+            foreach ($documentChunks as $chunk) {
+                $vector = $chunk->vector ?? throw new LogicException('Embedded chunk lost its vector.');
+                $fingerprint = $chunk->profileFingerprint ?? throw new LogicException('Embedded chunk lost its fingerprint.');
+
+                $id = 'chunk-'.(++$this->seq);
+
+                $ids[] = $id;
+
+                $this->rows[$id] = [
+                    'text' => $chunk->text,
+                    'metadata' => $chunk->metadata,
+                    'vector' => $vector,
+                    'fingerprint' => $fingerprint,
+                    'collection' => $filter->collection,
+                    'tenant' => $filter->tenantId,
+                    'user' => $filter->userId,
+                    'document' => $chunk->documentKey,
+                    'index' => $chunk->index,
+                ];
+            }
         }
 
         return $ids;
@@ -103,16 +116,7 @@ final class InMemoryVectorStore implements VectorStore
 
     public function deleteByDocument(RagFilter $filter, string $documentKey): int
     {
-        $deleted = 0;
-
-        foreach ($this->rows as $id => $row) {
-            if ($row['document'] === $documentKey && $this->matches($filter, $row)) {
-                unset($this->rows[$id]);
-                $deleted++;
-            }
-        }
-
-        return $deleted;
+        return $this->dropInScope($filter, $documentKey);
     }
 
     public function deleteAll(RagFilter $filter): int
@@ -156,6 +160,23 @@ final class InMemoryVectorStore implements VectorStore
         }
 
         return $dot / sqrt($normA * $normB);
+    }
+
+    /**
+     * Drop every row of one document within the filter's scope.
+     */
+    private function dropInScope(RagFilter $filter, string $documentKey): int
+    {
+        $deleted = 0;
+
+        foreach ($this->rows as $id => $row) {
+            if ($row['document'] === $documentKey && $this->matches($filter, $row)) {
+                unset($this->rows[$id]);
+                $deleted++;
+            }
+        }
+
+        return $deleted;
     }
 
     /**
