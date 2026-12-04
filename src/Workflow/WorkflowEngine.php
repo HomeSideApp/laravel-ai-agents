@@ -281,6 +281,9 @@ final class WorkflowEngine
                 'wait_options' => $wait->options,
                 'wait_wake_at' => $wait->wakeAt?->format(DATE_ATOM),
                 'wait_wake_payload' => $wait->wakePayload,
+                'wait_expires_at' => $wait->ttlSeconds !== null
+                    ? now()->addSeconds($wait->ttlSeconds)->toIso8601String()
+                    : null,
             ]);
             $run->save();
 
