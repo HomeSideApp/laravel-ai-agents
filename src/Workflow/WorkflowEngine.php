@@ -232,6 +232,9 @@ final class WorkflowEngine
             $run->status = AiWorkflowRun::STATUS_PAUSED;
             $run->wait_key = $wait->resumeKey;
             $run->wait_prompt = $wait->prompt;
+            $run->metadata = array_merge((array) $run->metadata, [
+                'wait_options' => $wait->options,
+            ]);
             $run->save();
 
             $this->logEvent($run->refresh(), 'paused', $wait->nodeKey, sprintf('Wait [%s].', $wait->resumeKey));
