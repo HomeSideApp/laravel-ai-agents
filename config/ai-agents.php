@@ -769,6 +769,15 @@ n
                 'api_key' => env('AI_AGENTS_RAG_PINECONE_API_KEY'),
                 'timeout' => (int) env('AI_AGENTS_RAG_PINECONE_TIMEOUT', 15),
             ],
+
+            'mariadb' => [
+                'driver' => 'mariadb',
+                'connection' => env('AI_AGENTS_RAG_MARIADB_CONNECTION'),
+                // MariaDB VECTOR has no untyped vectors: the ai_rag_chunks
+                // column is created with this fixed dimension (and an HNSW
+                // cosine index) by the package migration.
+                'dimensions' => env('AI_AGENTS_RAG_MARIADB_DIMENSIONS'),
+            ],
         ],
 
         'chunking' => [

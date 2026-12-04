@@ -25,9 +25,20 @@ return new class extends Migration
         $dimensions = config('ai-agents.rag.stores.pgvector.dimensions');
 
         // Native vector columns exist on Postgres (pgvector) and MariaDB
-        // only; other drivers (the testbench SQLite suite) create the table
-        // without it — the pgvector driver documents its required driver.
-        $supportsVector = in_array(Schema::getConnection()->getDriverName(), ['pgsql', 'mariadb'], true);
+        // (11.7+ VECTOR) only; other drivers (the testbench SQLite suite)
+        // create the table without it. MariaDB REQUIRES the fixed
+        // dimension for the migration to add its typed column.
+        $driver = Schema::getConnection()->getDriverName();
+        $supportsVector = in_array($driver, ['pgsql', 'mariadb'], true);
+        $mariadbDimensions = $driver === 'mariadb'
+            ? config('ai-agents.rag.stores.mariadb.dimensions')
+            : null;
+
+        if ($supportsVector && $driver === 'mariadb' && $mariadbDimensions === null) {
+            throw new RuntimeException(
+                'MariaDB VECTOR requires a fixed dimension: set ai-agents.rag.stores.mariadb.dimensions (or AI_AGENTS_RAG_MARIADB_DIMENSIONS) before migrating.',
+            );
+        }
 
         Schema::create('ai_rag_chunks', function (Blueprint $table) use ($dimensions, $supportsVector) {
             $table->uuid('id')->primary();
@@ -43,7 +54,10 @@ return new class extends Migration
             $table->timestamps();
 
             if ($supportsVector) {
-                $table->vector('vector', $dimensions !== null ? (int) $dimensions : null)->nullable();
+                $table->vector(
+                    'vector',
+                    $driver === 'mariadb' ? (int) $mariadbDimensions : ($dimensions !== null ? (int) $dimensions : null),
+                )->nullable();
             }
 
             $table->unique(['collection', 'user_id', 'document_key', 'chunk_index']);
