@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace HomeSide\AiAgents;
 
 use HomeSide\AiAgents\Configuration\AgentConfigurationResolver;
+use HomeSide\AiAgents\Console\Commands\EvalsHistoryCommand;
 use HomeSide\AiAgents\Console\Commands\ExpireProposalsCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallDownloadCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallEvaluateCommand;
@@ -357,6 +358,7 @@ final class AiServiceProvider extends ServiceProvider
             WorkflowCancelCommand::class,
             WorkflowShowCommand::class,
             ResumeDueWorkflowsCommand::class,
+            EvalsHistoryCommand::class,
         ]);
     }
 

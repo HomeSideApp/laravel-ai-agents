@@ -28,4 +28,32 @@ final readonly class CaseResult
         public ?string $runId = null,
         public array $metadata = [],
     ) {}
+
+    /**
+     * Serialize to a plain array (the persisted report shape).
+     *
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        return [
+            'case' => $this->caseId,
+            'passed' => $this->passed,
+            'error' => $this->error,
+            'assertions' => array_map(
+                static fn (AssertionResult $assertion): array => [
+                    'id' => $assertion->id,
+                    'passed' => $assertion->passed,
+                    'message' => $assertion->message,
+                    'score' => $assertion->score,
+                ],
+                $this->assertions,
+            ),
+            'input_tokens' => $this->inputTokens,
+            'output_tokens' => $this->outputTokens,
+            'duration_ms' => $this->durationMs,
+            'run_id' => $this->runId,
+            'metadata' => $this->metadata,
+        ];
+    }
 }

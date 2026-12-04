@@ -9,6 +9,7 @@ use HomeSide\AiAgents\Evaluation\CaseResult;
 use HomeSide\AiAgents\Evaluation\DatasetLoader;
 use HomeSide\AiAgents\Evaluation\EvalRunner;
 use HomeSide\AiAgents\Execution\AiExecutionContextData;
+use HomeSide\AiAgents\Models\AiEvalRun;
 use Illuminate\Console\Command;
 use InvalidArgumentException;
 use Throwable;
@@ -65,6 +66,22 @@ class RunEvalsCommand extends Command
 
             return self::FAILURE;
         }
+
+        // Persist the report so pass-rate trends are queryable per dataset.
+        AiEvalRun::create([
+            'user_id' => (int) $this->option('user'),
+            'dataset_key' => $report->datasetKey,
+            'agent' => $agentKey,
+            'case_count' => $report->caseCount,
+            'passed_count' => $report->passedCount,
+            'failed_count' => $report->failedCount,
+            'pass_rate' => $report->passRate,
+            'input_tokens' => $report->inputTokens,
+            'output_tokens' => $report->outputTokens,
+            'estimated_cost' => $report->estimatedCost,
+            'duration_ms' => $report->durationMs,
+            'cases' => array_map(fn (CaseResult $case) => $case->toArray(), $report->cases),
+        ]);
 
         if ((bool) $this->option('json')) {
             $this->line((string) json_encode([
