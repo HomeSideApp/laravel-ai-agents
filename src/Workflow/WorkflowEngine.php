@@ -259,6 +259,8 @@ final class WorkflowEngine
             $run->wait_prompt = $wait->prompt;
             $run->metadata = array_merge((array) $run->metadata, [
                 'wait_options' => $wait->options,
+                'wait_wake_at' => $wait->wakeAt?->format(DATE_ATOM),
+                'wait_wake_payload' => $wait->wakePayload,
             ]);
             $run->save();
 

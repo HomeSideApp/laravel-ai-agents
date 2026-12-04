@@ -711,6 +711,10 @@ return [
 
     'workflow' => [
         'queue' => env('AI_AGENTS_WORKFLOW_QUEUE'),
+
+        // Opt-in scheduler loop dispatching queued resumes for scheduled
+        // waits (WaitFor wakeAt) every minute with overlap protection.
+        'schedule_enabled' => env('AI_AGENTS_WORKFLOW_SCHEDULE_ENABLED', false),
     ],
 
     /*

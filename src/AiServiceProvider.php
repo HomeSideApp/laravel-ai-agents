@@ -12,6 +12,7 @@ use HomeSide\AiAgents\Console\Commands\FirewallStatusCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallTrainCommand;
 use HomeSide\AiAgents\Console\Commands\ModelsDevSyncCommand;
 use HomeSide\AiAgents\Console\Commands\PruneConversationsCommand;
+use HomeSide\AiAgents\Console\Commands\ResumeDueWorkflowsCommand;
 use HomeSide\AiAgents\Console\Commands\RunEvalsCommand;
 use HomeSide\AiAgents\Console\Commands\SkillsSyncCommand;
 use HomeSide\AiAgents\Console\Commands\SyncAgentsCommand;
@@ -355,6 +356,7 @@ final class AiServiceProvider extends ServiceProvider
             WorkflowResumeCommand::class,
             WorkflowCancelCommand::class,
             WorkflowShowCommand::class,
+            ResumeDueWorkflowsCommand::class,
         ]);
     }
 
@@ -426,6 +428,7 @@ final class AiServiceProvider extends ServiceProvider
         $this->scheduleModelsDevSync();
         $this->scheduleUsageConsolidation();
         $this->scheduleProposalsExpiry();
+        $this->scheduleWorkflowWakeups();
         $this->scheduleConversationPruning();
     }
 
@@ -555,6 +558,28 @@ final class AiServiceProvider extends ServiceProvider
 
             $event
                 ->withoutOverlapping(10)
+                ->onOneServer()
+                ->runInBackground();
+        });
+    }
+
+    /**
+     * Register the scheduled-workflow wake loop on the schedule: dispatches
+     * queued resumes for runs whose WaitFor wakeAt has arrived. Off by
+     * default (opt-in), runs every minute with overlap protection.
+     */
+    private function scheduleWorkflowWakeups(): void
+    {
+        if (! (bool) config('ai-agents.workflow.schedule_enabled', false)) {
+            return;
+        }
+
+        $this->app->booted(function (Application $app): void {
+            $schedule = $app->make(Schedule::class);
+
+            $schedule->command('ai-agents:workflow:resume-due')
+                ->everyMinute()
+                ->withoutOverlapping(5)
                 ->onOneServer()
                 ->runInBackground();
         });
