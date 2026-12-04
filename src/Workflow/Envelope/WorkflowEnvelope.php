@@ -35,6 +35,12 @@ final readonly class WorkflowEnvelope
         /** @var list<string>|null Join merge keys. */
         public ?array $branchMergeInto = null,
         public ?bool $branchNamespaced = null,
+        /** @var string|null The branch node that paused the family with a wait. */
+        public ?string $forkPauseNode = null,
+        /** @var string|null The waiting branch key. */
+        public ?string $forkPauseBranch = null,
+        /** @var array{resume_key: string, prompt: string, options: array<string, mixed>, wake_at: ?string, wake_payload: mixed, ttl_seconds: ?int}|null Wait descriptor for the paused branch. */
+        public ?array $forkPauseWait = null,
     ) {}
 
     /**
@@ -53,6 +59,30 @@ final readonly class WorkflowEnvelope
     public function withWait(array $wait): self
     {
         return new self($this->schema, $this->state, $this->stepIndex, $wait, $this->nodeKey);
+    }
+
+    /**
+     * The same envelope pausing on a branch's wait (fork pause).
+     *
+     * @param  array{resume_key: string, prompt: string, options: array<string, mixed>, wake_at: ?string, wake_payload: mixed, ttl_seconds: ?int}  $wait
+     */
+    public function withForkPause(string $nodeKey, string $branchKey, array $wait): self
+    {
+        return new self(
+            $this->schema,
+            $this->state,
+            $this->stepIndex,
+            $this->wait,
+            $this->nodeKey,
+            $this->branches,
+            $this->branchPointers,
+            $this->branchTargets,
+            $this->branchMergeInto,
+            $this->branchNamespaced,
+            $nodeKey,
+            $branchKey,
+            $wait,
+        );
     }
 
     /**
@@ -92,6 +122,9 @@ final readonly class WorkflowEnvelope
             'branch_targets' => $this->branchTargets,
             'branch_merge_into' => $this->branchMergeInto,
             'branch_namespaced' => $this->branchNamespaced,
+            'fork_pause_node' => $this->forkPauseNode,
+            'fork_pause_branch' => $this->forkPauseBranch,
+            'fork_pause_wait' => $this->forkPauseWait,
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }
 
@@ -124,6 +157,19 @@ final readonly class WorkflowEnvelope
             branchTargets: isset($decoded['branch_targets']) && is_array($decoded['branch_targets']) ? $decoded['branch_targets'] : null,
             branchMergeInto: isset($decoded['branch_merge_into']) && is_array($decoded['branch_merge_into']) ? array_values($decoded['branch_merge_into']) : null,
             branchNamespaced: isset($decoded['branch_namespaced']) ? (bool) $decoded['branch_namespaced'] : null,
+            forkPauseNode: isset($decoded['fork_pause_node']) ? (string) $decoded['fork_pause_node'] : null,
+            forkPauseBranch: isset($decoded['fork_pause_branch']) ? (string) $decoded['fork_pause_branch'] : null,
+            forkPauseWait: isset($decoded['fork_pause_wait']) && is_array($decoded['fork_pause_wait'])
+                && isset($decoded['fork_pause_wait']['resume_key'], $decoded['fork_pause_wait']['prompt'])
+                ? [
+                    'resume_key' => (string) $decoded['fork_pause_wait']['resume_key'],
+                    'prompt' => (string) $decoded['fork_pause_wait']['prompt'],
+                    'options' => (array) ($decoded['fork_pause_wait']['options'] ?? []),
+                    'wake_at' => isset($decoded['fork_pause_wait']['wake_at']) ? (string) $decoded['fork_pause_wait']['wake_at'] : null,
+                    'wake_payload' => $decoded['fork_pause_wait']['wake_payload'] ?? null,
+                    'ttl_seconds' => isset($decoded['fork_pause_wait']['ttl_seconds']) ? (int) $decoded['fork_pause_wait']['ttl_seconds'] : null,
+                ]
+                : null,
         );
     }
 }

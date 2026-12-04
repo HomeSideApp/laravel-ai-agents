@@ -115,6 +115,50 @@ final class WorkflowEngine
 
             $envelope = $this->envelopeOf($run);
             $waitKey = (string) $run->wait_key;
+
+            if ($envelope->forkPauseNode !== null && $envelope->forkPauseBranch !== null) {
+                // Branch-wait resume: store the payload at the branch-scoped
+                // key, clear the fork pause, and re-drive BRANCHES ONLY —
+                // the pointer stays at the fork node until the join
+                // completes, so the drive loop never re-runs completed
+                // branch steps.
+                $branchKey = $envelope->forkPauseBranch;
+                $payloadKey = $envelope->forkPauseWait['resume_key'] ?? null;
+                $branchStates = (array) ($envelope->branches ?? []);
+                $branchPayload = $payload;
+
+                if (isset($branchStates[$branchKey]) && $payloadKey !== null) {
+                    $branchStates[$branchKey][$payloadKey] = $payload;
+                }
+
+                $resumed = $envelope->withBranches(
+                    $branchStates,
+                    (array) ($envelope->branchPointers ?? []),
+                    (array) ($envelope->branchTargets ?? []),
+                    (array) ($envelope->branchMergeInto ?? []),
+                    (bool) ($envelope->branchNamespaced ?? true),
+                );
+                $resumed = new WorkflowEnvelope(
+                    $resumed->schema,
+                    $resumed->state,
+                    $resumed->stepIndex,
+                    null, // no fork pause anymore
+                    $resumed->nodeKey,
+                    $resumed->branches,
+                    $resumed->branchPointers,
+                    $resumed->branchTargets,
+                    $resumed->branchMergeInto,
+                    $resumed->branchNamespaced,
+                    null,
+                    null,
+                    null,
+                );
+
+                $this->commitEnvelope($run, $resumed, 'resumed', sprintf('Branch wait [%s] resolved.', $waitKey));
+
+                return $this->driveBranchesFromEnvelope($run->refresh(), $nodes, $plan, $resumed);
+            }
+
             $envelope = new WorkflowEnvelope(
                 $envelope->schema,
                 array_merge($envelope->state, [$waitKey => $payload]),
@@ -217,14 +261,20 @@ final class WorkflowEngine
             if ($outcome instanceof Branch) {
                 $envelope = $this->runBranches($run, $envelope, $outcome, $nodes, $plan);
 
-                if ($run->refresh()->status === AiWorkflowRun::STATUS_ERROR) {
+                $status = $run->refresh()->status;
+
+                if ($status === AiWorkflowRun::STATUS_ERROR) {
                     throw new RuntimeException(sprintf(
                         'Run [%s] errored inside a branch; last checkpoint intact.',
                         $run->id,
                     ));
                 }
 
-                $run->refresh();
+                if ($status === AiWorkflowRun::STATUS_PAUSED) {
+                    // A branch wait paused the family: stop driving here.
+                    // resume() re-enters the fan-out from the frozen pointers.
+                    return $run->refresh();
+                }
 
                 continue;
             }
@@ -379,6 +429,8 @@ final class WorkflowEngine
 
         // Round-robin drive: one step per branch per pass, committing the
         // combined envelope after each step (atomic checkpoint per step).
+        $combined = null;
+
         while (true) {
             $advanced = false;
 
@@ -415,12 +467,59 @@ final class WorkflowEngine
                 }
 
                 if ($outcome instanceof WaitFor) {
-                    // Waits inside branches are a day-3 concern; refuse
-                    // loudly rather than half-pause a fan-out.
-                    throw new InvalidArgumentException(sprintf(
-                        'Branch node [%s] cannot wait inside a branch; move the wait after the join.',
+                    // A branch wait pauses the whole fan-out: the family's
+                    // other branches keep their committed states/pointers in
+                    // the envelope, and resume() applies the payload at the
+                    // branch-scoped wait key, re-driving only the unfinished
+                    // branches until the join completes.
+                    // The resume key is NODE-keyed (node keys are unique
+                    // within a definition) and matches the run's wait_key,
+                    // so the waiting node reads its payload at the same key.
+                    $waitPayload = [
+                        'resume_key' => 'branch.'.$nodeKey.'.'.$outcome->resumeKey,
+                        'prompt' => $outcome->prompt,
+                        'options' => $outcome->options,
+                        'wake_at' => $outcome->wakeAt?->format(DATE_ATOM),
+                        'wake_payload' => $outcome->wakePayload,
+                        'ttl_seconds' => $outcome->ttlSeconds,
+                    ];
+
+                    $combined = $combined ?: new WorkflowEnvelope(
+                        $envelope->schema, $envelope->state, $envelope->stepIndex, null, $envelope->nodeKey,
+                    );
+                    $combined = $combined->withBranches($branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced);
+                    $combined = $combined->withForkPause(
                         $nodeKey,
-                    ));
+                        $branchKey,
+                        $waitPayload,
+                    );
+
+                    DB::transaction(function () use ($run, $combined, $outcome): void {
+                        $run->status = AiWorkflowRun::STATUS_PAUSED;
+                        $run->wait_key = 'branch.'.$outcome->nodeKey.'.'.$outcome->resumeKey;
+                        $run->wait_prompt = $outcome->prompt;
+                        $run->metadata = array_merge((array) $run->metadata, [
+                            'wait_options' => $outcome->options,
+                            'wait_wake_at' => $outcome->wakeAt?->format(DATE_ATOM),
+                            'wait_wake_payload' => $outcome->wakePayload,
+                            'wait_expires_at' => $outcome->ttlSeconds !== null
+                                ? now()->addSeconds($outcome->ttlSeconds)->toIso8601String()
+                                : null,
+                        ]);
+                        // The envelope MUST be persisted here: the stored fork
+                        // pause (branch pointers + states) is what resume()
+                        // continues the fan-out from.
+                        $run->state = $this->statePolicy->apply(
+                            $combined->toJson(),
+                            $run->user_id ?? 0,
+                            $this->statePolicy->resolveMode(null),
+                        );
+                        $run->save();
+
+                        $this->logEvent($run->refresh(), 'paused', $outcome->nodeKey, sprintf('Branch wait [%s].', $outcome->resumeKey));
+                    });
+
+                    return $combined;
                 }
 
                 if ($outcome instanceof Delegate) {
@@ -470,6 +569,149 @@ final class WorkflowEngine
             null,
             $envelope->nodeKey,
         );
+    }
+
+    /**
+     * Re-drive unfinished branches from an envelope that carries the
+     * fork/join state (used after a branch-wait resume): runs the same
+     * round-robin with atomic per-step checkpoints, then folds the join
+     * and hands control back to the drive loop, which continues from
+     * stepIndex+1 (the fork node's plan position).
+     *
+     * @param  array<string, WorkflowNode>  $nodes
+     * @param  list<string>  $plan
+     */
+    private function driveBranchesFromEnvelope(AiWorkflowRun $run, array $nodes, array $plan, WorkflowEnvelope $envelope): AiWorkflowRun
+    {
+
+        $branch = new Branch(
+            branches: (array) ($envelope->branchTargets ?? []),
+            mergeInto: (array) ($envelope->branchMergeInto ?? []),
+            namespaced: (bool) ($envelope->branchNamespaced ?? true),
+        );
+
+        // Round-robin the unfinished branches starting from their pointers.
+        $branchStates = (array) ($envelope->branches ?? []);
+        $pointers = (array) ($envelope->branchPointers ?? []);
+
+        while (true) {
+            $advanced = false;
+
+            foreach ($branch->branches as $branchKey => $targets) {
+                $pointer = (int) ($pointers[$branchKey] ?? 0);
+
+                if ($pointer >= count($targets)) {
+                    continue;
+                }
+
+                $nodeKey = (string) $targets[$pointer];
+                $node = $nodes[$nodeKey] ?? throw new InvalidArgumentException(
+                    sprintf('Run [%s] drift: branch node [%s] is not in the active definition.', $run->id, $nodeKey),
+                );
+
+                $context = new WorkflowContext(
+                    $run->id,
+                    $run->definition_key,
+                    $branchStates[$branchKey] ?? [],
+                    $run->user_id,
+                    $run->tenant_id,
+                );
+
+                $outcome = $node->execute($context)->for($nodeKey);
+
+                if ($outcome instanceof Fail) {
+                    DB::transaction(function () use ($run, $nodeKey, $outcome): void {
+                        $run->status = AiWorkflowRun::STATUS_ERROR;
+                        $run->error_message = $outcome->message;
+                        $run->save();
+
+                        $this->logEvent($run->refresh(), 'error', $nodeKey, $outcome->message);
+                    });
+
+                    return $run->refresh();
+                }
+
+                if ($outcome instanceof WaitFor) {
+                    // Another branch wait: re-pause with the (possibly new)
+                    // wait descriptor on top of the current branch states.
+                    $combined = (new WorkflowEnvelope(
+                        $envelope->schema, $envelope->state, $envelope->stepIndex, null, $envelope->nodeKey,
+                    ))->withBranches($branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced);
+                    $combined = $combined->withForkPause($nodeKey, $branchKey, [
+                        'resume_key' => 'branch.'.$nodeKey.'.'.$outcome->resumeKey,
+                        'prompt' => $outcome->prompt,
+                        'options' => $outcome->options,
+                        'wake_at' => $outcome->wakeAt?->format(DATE_ATOM),
+                        'wake_payload' => $outcome->wakePayload,
+                        'ttl_seconds' => $outcome->ttlSeconds,
+                    ]);
+
+                    DB::transaction(function () use ($run, $outcome): void {
+                        $run->status = AiWorkflowRun::STATUS_PAUSED;
+                        $run->wait_key = 'branch.'.$outcome->nodeKey.'.'.$outcome->resumeKey;
+                        $run->wait_prompt = $outcome->prompt;
+                        $run->metadata = array_merge((array) $run->metadata, [
+                            'wait_options' => $outcome->options,
+                            'wait_wake_at' => $outcome->wakeAt?->format(DATE_ATOM),
+                            'wait_wake_payload' => $outcome->wakePayload,
+                            'wait_expires_at' => $outcome->ttlSeconds !== null
+                                ? now()->addSeconds($outcome->ttlSeconds)->toIso8601String()
+                                : null,
+                        ]);
+                        $run->save();
+
+                        $this->logEvent($run->refresh(), 'paused', $outcome->nodeKey, sprintf('Branch wait [%s].', $outcome->resumeKey));
+                    });
+
+                    return $run->refresh();
+                }
+
+                if ($outcome instanceof Delegate) {
+                    assert($this->agents !== null);
+                    $reply = $this->delegateToAgent($run, $outcome);
+                    $branchStates[$branchKey] = array_merge($branchStates[$branchKey] ?? [], [$outcome->storeAs => $reply]);
+                    $pointers[$branchKey] = $pointer + 1;
+                    $advanced = true;
+                } elseif ($outcome instanceof StateChange) {
+                    $branchStates[$branchKey] = array_merge($branchStates[$branchKey] ?? [], $outcome->changes);
+                    $pointers[$branchKey] = $pointer + 1;
+                    $advanced = true;
+                }
+
+                $combined = (new WorkflowEnvelope(
+                    $envelope->schema, $envelope->state, $envelope->stepIndex, null, $envelope->nodeKey,
+                ))->withBranches($branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced);
+                $this->commitEnvelope($run, $combined, 'step_completed', sprintf('Branch [%s] step [%s] (resume).', $branchKey, $nodeKey));
+            }
+
+            if (! $advanced) {
+                break; // All branches done: join.
+            }
+        }
+
+        // Join: fold branch states into the main state and advance the plan.
+        $joined = $envelope->state;
+
+        foreach ($branch->branches as $branchKey => $targets) {
+            foreach ($branch->mergeInto as $mergeKey) {
+                $joinedKey = $branch->namespaced ? $branchKey.'.'.$mergeKey : $mergeKey;
+                $joined[$joinedKey] = $branchStates[$branchKey][$mergeKey] ?? null;
+            }
+        }
+
+        $joined['joined.branches'] = array_keys($branch->branches);
+
+        $joinedEnvelope = new WorkflowEnvelope(
+            $envelope->schema,
+            $joined,
+            $envelope->stepIndex + 1,
+            null,
+            $envelope->nodeKey,
+        );
+
+        $this->commitEnvelope($run, $joinedEnvelope, 'step_completed', 'Branch family joined (resume).');
+
+        return $this->drive($run->refresh(), $nodes, $plan);
     }
 
     /**
