@@ -35,7 +35,8 @@ class RunEvalsCommand extends Command
     public function handle(EvalRunner $runner): int
     {
         try {
-            $dataset = DatasetLoader::load((string) $this->argument('dataset'));
+            $datasetArgument = $this->argument('dataset');
+            $dataset = DatasetLoader::load(is_string($datasetArgument) ? $datasetArgument : '');
         } catch (InvalidArgumentException $e) {
             $this->error($e->getMessage());
 

@@ -77,7 +77,8 @@ final readonly class WorkflowEnvelope
             state: (array) ($decoded['state'] ?? []),
             stepIndex: (int) ($decoded['step_index'] ?? 0),
             wait: isset($decoded['wait']) && is_array($decoded['wait'])
-                ? $decoded['wait']
+                && isset($decoded['wait']['resume_key'], $decoded['wait']['prompt'])
+                ? ['resume_key' => (string) $decoded['wait']['resume_key'], 'prompt' => (string) $decoded['wait']['prompt']]
                 : null,
             nodeKey: isset($decoded['node_key']) ? (string) $decoded['node_key'] : null,
         );

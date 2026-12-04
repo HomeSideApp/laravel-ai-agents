@@ -78,10 +78,25 @@ final class EvalRunner
         $assertions = [];
 
         foreach ($expected as $kind => $payload) {
-            $assertions = array_merge($assertions, self::builtinAssertion($kind, $payload));
+            $assertions = array_merge($assertions, self::builtinAssertion((string) $kind, $payload));
         }
 
         return $assertions;
+    }
+
+    /**
+     * The payload as a list<string> for fragment assertions.
+     *
+     * @return list<string>
+     */
+    private static function stringList(mixed $payload): array
+    {
+        $items = is_array($payload) ? $payload : [$payload];
+
+        return array_values(array_map(
+            static fn (mixed $item): string => (string) $item,
+            $items,
+        ));
     }
 
     /**
@@ -93,20 +108,13 @@ final class EvalRunner
 
         return match ($kind) {
             AssertionKind::Contains => [
-                new AssertContains(
-                    is_array($payload) ? $payload : [(string) $payload],
-                ),
+                new AssertContains(self::stringList($payload)),
             ],
             AssertionKind::ContainsAll => [
-                new AssertContains(
-                    is_array($payload) ? $payload : [(string) $payload],
-                    requireAll: true,
-                ),
+                new AssertContains(self::stringList($payload), requireAll: true),
             ],
             AssertionKind::NotContains => [
-                new AssertNotContains(
-                    is_array($payload) ? $payload : [(string) $payload],
-                ),
+                new AssertNotContains(self::stringList($payload)),
             ],
             AssertionKind::Equals => [
                 new AssertEquals((string) $payload),

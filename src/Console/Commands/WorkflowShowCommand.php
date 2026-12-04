@@ -16,7 +16,9 @@ class WorkflowShowCommand extends Command
 
     public function handle(): int
     {
-        $run = AiWorkflowRun::query()->find((string) $this->argument('run'));
+        $runArgument = $this->argument('run');
+        /** @var AiWorkflowRun|null $run */
+        $run = AiWorkflowRun::query()->find(is_string($runArgument) ? $runArgument : '');
 
         if ($run === null) {
             $this->error('Run not found.');

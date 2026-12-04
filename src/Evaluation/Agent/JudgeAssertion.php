@@ -60,6 +60,12 @@ final readonly class JudgeAssertion implements Assertion
         Answer with ONLY a JSON object: {"score": <number 0..1>, "reason": "<short explanation>"}
         PROMPT;
 
+        if ($this->requiredPrivacyLevel !== null && $this->requiredPrivacyLevel === PrivacyLevel::Local) {
+            throw new InvalidArgumentException(
+                sprintf('Judge agent [%s] requires a local provider; the evals judge does not support local-only judges (module [%s]).', $this->judgeAgentKey, $this->module),
+            );
+        }
+
         $judgeResult = $this->manager->run(
             agentKey: $this->judgeAgentKey,
             context: new AiExecutionContextData(userId: 0),

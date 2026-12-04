@@ -16,6 +16,7 @@ use Illuminate\Support\Carbon;
  *
  * @property string $id The unique identifier for the run (UUID).
  * @property string|null $user_id The owning user (scope).
+ * @property int|string|null $tenant_id Tenant scope (column-tenant variant only).
  * @property string $definition_key Host-defined definition identity.
  * @property string $definition_hash Content hash of the starting plan.
  * @property string $status running|paused|ok|error|cancelled.

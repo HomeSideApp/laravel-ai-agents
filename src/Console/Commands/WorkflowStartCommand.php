@@ -43,7 +43,8 @@ class WorkflowStartCommand extends Command
         }
 
         try {
-            $definition = $definitions->resolve((string) $this->argument('definition'), 1);
+            $definitionArgument = $this->argument('definition');
+            $definition = $definitions->resolve(is_string($definitionArgument) ? $definitionArgument : '', 1);
             $run = $engine->start(
                 $definition,
                 userId: (int) $user,

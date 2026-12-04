@@ -132,7 +132,9 @@ unresumable-by-design and marked as such).
 
 - **Definitions are versioned by content hash**; `resume()` on a mismatched
   hash errors with the run's original hash — resuming half a different
-  workflow is never attempted silently.
+  workflow is never attempted silently. The fingerprint covers key, class,
+  declared requirements AND the semantic `version()` per definition; node
+  code changes are refused when the host bumps the version.
 - **State keys are declared** in `requires()`; a node touching undeclared
   keys is a definition-time validation error, never a runtime surprise.
 - **No wildcard node catch-all**: retries, failures and waits are typed

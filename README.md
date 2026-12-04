@@ -1034,6 +1034,50 @@ php artisan ai-agents:evals:run datasets/recipes-smoke.json \
 Exit code is non-zero below the pass-rate floor
 (`ai-agents.evals.min_pass_rate`, default 0.8), so CI gates on quality.
 
+## Workflows (durable multi-step runs)
+
+DB-backed step machine over typed node definitions — full design in
+[`docs/workflow/design.md`](docs/workflow/design.md). Definitions are host
+code (ordered typed nodes + semantic `version()`); runs persist encrypted
+state envelopes with **atomic checkpoints** (state + pointer + audit event
+in one transaction), crash-recoverable by construction: a node that did not
+commit re-executes on resume, so nodes are idempotent by contract.
+
+Waits pause the run; HITL approval waits materialize as the package's
+durable Action Proposals (authorizer/expiry/audit inherited) and the
+decision resumes the run. `Delegate` outcomes run registered agents through
+AiAgentManager (privacy gate, firewall, recording inherited) and record the
+delegated run flagged with the workflow coordinates. Semantic versioning:
+changed node code refuses to resume an in-flight run once the host bumps
+the definition version.
+
+```php
+use HomeSide\AiAgents\Workflow\{WorkflowEngine, DefinitionValidator, StateChange, Delegate, WaitFor};
+
+final class ContractPipeline implements WorkflowDefinition
+{
+    public function key(): string { return 'contracts.pipeline'; }
+    public function version(): int { return 2; }
+
+    public function nodes(): array
+    {
+        return [
+            new ExtractTextNode,        // StateChange(['text' => ...])
+            new SummarizeNode,          // Delegate('contracts.summarizer', msg, 'summary')
+            new ApprovalNode,           // WaitFor('approval', prompt, ['proposal' => true]) on first pass
+        ];
+    }
+}
+
+$run = $engine->start(new ContractPipeline, userId: $user->id);
+```
+
+```bash
+php artisan ai-agents:workflow:start contracts.pipeline --user=1
+php artisan ai-agents:workflow:resume {run} --payload=input=dato
+php artisan ai-agents:workflow:show {run}   # status + full event log
+```
+
 ## Conversation memory
 
 Agents that declare memory through Laravel AI's native

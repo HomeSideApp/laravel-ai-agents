@@ -693,6 +693,28 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Workflows (durable multi-step runs)
+    |--------------------------------------------------------------------------
+    |
+    | DB-backed step machine over typed node definitions
+    | (docs/workflow/design.md). Definitions are host code resolved through
+    | a ResolvesWorkflowDefinitions registry; runs persist state envelopes
+    | encrypted under the owner's DEK with atomic checkpoints and an
+    | append-only event log. HITL waits can materialize as Action
+    | Proposals (authorizer/expiry/audit inherited).
+    |
+    | resume queue: ResumeWorkflowRunJob dispatches here (null = default
+    | queue). Day one is sequential per run; checkpoint retention and
+    | scheduled-resume toggles join a later iteration.
+    |
+    */
+
+    'workflow' => [
+        'queue' => env('AI_AGENTS_WORKFLOW_QUEUE'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Retrieval-Augmented Generation (RAG)
     |--------------------------------------------------------------------------
     |

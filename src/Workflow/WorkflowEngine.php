@@ -296,17 +296,6 @@ final class WorkflowEngine
         });
     }
 
-    private function markErrored(AiWorkflowRun $run, string $nodeKey, Throwable $e): void
-    {
-        DB::transaction(function () use ($run, $nodeKey, $e): void {
-            $run->status = AiWorkflowRun::STATUS_ERROR;
-            $run->error_message = mb_substr($e->getMessage(), 0, 500);
-            $run->save();
-
-            $this->logEvent($run->refresh(), 'error', $nodeKey, $e->getMessage());
-        });
-    }
-
     /**
      * Agent delegation through AiAgentManager: privacy gate, firewall and
      * execution recording apply unchanged; the reply becomes state. The
@@ -314,6 +303,8 @@ final class WorkflowEngine
      */
     private function delegateToAgent(AiWorkflowRun $run, Delegate $delegate): string
     {
+        assert($this->agents !== null);
+
         $result = $this->agents->run(
             agentKey: $delegate->agentKey,
             context: new AiExecutionContextData(
