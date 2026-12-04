@@ -40,7 +40,7 @@ return new class extends Migration
             );
         }
 
-        Schema::create('ai_rag_chunks', function (Blueprint $table) use ($dimensions, $supportsVector) {
+        Schema::create('ai_rag_chunks', function (Blueprint $table) use ($dimensions, $supportsVector, $driver, $mariadbDimensions) {
             $table->uuid('id')->primary();
             $table->string('collection')->default('default');
             $table->foreignIdFor((string) config('ai-agents.user_model', 'App\\Models\\User'), 'user_id')->nullable()->nullOnDelete();

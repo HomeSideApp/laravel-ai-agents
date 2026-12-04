@@ -20,6 +20,9 @@ use InvalidArgumentException;
  */
 final class WaitFor extends StepOutcome
 {
+    /**
+     * @param  array<string, mixed>  $options
+     */
     public function __construct(
         public readonly string $resumeKey,
         public readonly string $prompt,

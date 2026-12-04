@@ -88,8 +88,13 @@ final class MariaDbVectorStore implements VectorStore
                         'text' => $chunk->text,
                         'metadata' => $chunk->metadata === null ? null : json_encode($chunk->metadata, JSON_THROW_ON_ERROR),
                         // MariaDB VECTOR binds through VEC_FROMTEXT, not a
-                        // plain string parameter.
-                        'vector' => DB::raw('VEC_FROMTEXT('.$this->connection()->getPdo()->quote(self::toLiteral($vector)).')'),
+                        // plain string parameter. The literal is PDO-quoted
+                        // inline (a raw expression carries no bindings).
+                        // @phpstan-ignore-next-line argument.type (PDO quote returns a safe SQL string literal)
+                        'vector' => $this->connection()->raw(sprintf(
+                            'VEC_FROMTEXT(%s)',
+                            $this->connection()->getPdo()->quote(self::toLiteral($vector)),
+                        )),
                         'profile_fingerprint' => $chunk->profileFingerprint,
                     ]);
                 }

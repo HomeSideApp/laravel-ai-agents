@@ -25,17 +25,94 @@ final class DefinitionValidator
      * @param  list<WorkflowNode>  $nodes
      * @return list<string> Fingerprint lines, execution order.
      */
-    public function fingerprint(array $nodes, int $version = 1): array
+    /**
+     * @param  list<WorkflowNode>  $nodes
+     * @param  list<string>|null  $plan
+     * @return list<string>
+     */
+    public function fingerprint(array $nodes, int $version = 1, ?array $plan = null): array
     {
         $lines = [':version:'.$version];
 
-        foreach ($this->validate($nodes) as $index => $key) {
-            $node = $nodes[$index];
+        $byKey = [];
+        foreach ($nodes as $node) {
+            $byKey[$node->key()] = $node;
+        }
 
+        // Every node participates, keyed (not positioned) — the plan may
+        // exclude branch-only nodes, so index alignment is meaningless.
+        foreach ($byKey as $key => $node) {
             $lines[] = $key.':'.get_class($node).':'.implode(',', $node->requires());
         }
 
+        // The plan participates: same nodes, different order (or an
+        // explicit plan) is a different definition.
+        $lines[] = ':plan:'.implode(',', $plan ?? $this->validate($nodes));
+
         return $lines;
+    }
+
+    /**
+     * Validate the full node set and produce the linear plan. A planned
+     * definition (parallel branches) supplies its plan; every plan key
+     * must exist in the node set and branch keys referenced by Branch
+     * outcomes must too — missing keys are definition-time errors.
+     *
+     * @param  list<WorkflowNode>  $nodes
+     * @return list<string> Ordered unique node keys (the execution plan).
+     */
+    /**
+     * @param  list<WorkflowNode>  $nodes
+     * @param  list<string>|null  $plan
+     * @return list<string>
+     */
+    public function validatePlan(array $nodes, ?array $plan = null): array
+    {
+        $keys = $this->validate($nodes);
+        $plan ??= $keys;
+
+        $byKey = [];
+        foreach ($nodes as $node) {
+            $byKey[$node->key()] = $node;
+        }
+
+        foreach ($plan as $key) {
+            if (! isset($byKey[$key])) {
+                throw new InvalidArgumentException(sprintf('Plan references unknown node [%s].', $key));
+            }
+        }
+
+        // Branch targets must exist and stay out of the linear plan.
+        foreach ($plan as $key) {
+            $outcome = null;
+
+            try {
+                $node = $byKey[$key];
+                $outcome = $node->execute(new WorkflowContext('', '', [], null, null));
+            } catch (\Throwable) {
+                continue; // Probing nodes may need state; only Branch shapes matter when reachable.
+            }
+
+            if ($outcome instanceof Branch) {
+                foreach ($outcome->branches as $branchKey => $targets) {
+                    foreach ($targets as $target) {
+                        if (! isset($byKey[$target])) {
+                            throw new InvalidArgumentException(
+                                sprintf('Branch [%s] references unknown node [%s].', $branchKey, $target),
+                            );
+                        }
+
+                        if (in_array($target, $plan, true)) {
+                            throw new InvalidArgumentException(
+                                sprintf('Branch node [%s] must not appear in the linear plan.', $target),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        return array_values($plan);
     }
 
     /**

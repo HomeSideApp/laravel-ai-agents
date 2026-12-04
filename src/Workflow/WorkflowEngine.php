@@ -11,6 +11,7 @@ use HomeSide\AiAgents\Models\AiWorkflowEvent;
 use HomeSide\AiAgents\Models\AiWorkflowRun;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowDefinition;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowNode;
+use HomeSide\AiAgents\Workflow\Contracts\WorkflowPlannedDefinition;
 use HomeSide\AiAgents\Workflow\Envelope\WorkflowEnvelope;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -46,9 +47,11 @@ final class WorkflowEngine
         int|string|null $tenantId = null,
         array $initialState = [],
     ): AiWorkflowRun {
-        $plan = $this->validator->validate($definition->nodes());
+        $plan = $definition instanceof WorkflowPlannedDefinition
+            ? $this->validator->validatePlan($definition->nodes(), $definition->plan())
+            : $this->validator->validate($definition->nodes());
         $nodes = $this->nodesOf($definition);
-        $hash = self::planHash($this->validator->fingerprint($definition->nodes(), $definition->version()));
+        $hash = self::planHash($this->validator->fingerprint($definition->nodes(), $definition->version(), $plan));
 
         $attributes = [
             'user_id' => $userId,
@@ -90,9 +93,11 @@ final class WorkflowEngine
             throw new InvalidArgumentException(sprintf('Run [%s] is not resumable in status [%s].', $runId, $run->status));
         }
 
-        $plan = $this->validator->validate($definition->nodes());
+        $plan = $definition instanceof WorkflowPlannedDefinition
+            ? $this->validator->validatePlan($definition->nodes(), $definition->plan())
+            : $this->validator->validate($definition->nodes());
 
-        if (self::planHash($this->validator->fingerprint($definition->nodes(), $definition->version())) !== $run->definition_hash) {
+        if (self::planHash($this->validator->fingerprint($definition->nodes(), $definition->version(), $plan)) !== $run->definition_hash) {
             throw new RuntimeException(sprintf(
                 'Definition [%s] changed since run [%s] started (hash mismatch); refusing to resume.',
                 $definition->key(),
@@ -208,6 +213,21 @@ final class WorkflowEngine
                 return $run->refresh();
             }
 
+            if ($outcome instanceof Branch) {
+                $envelope = $this->runBranches($run, $envelope, $outcome, $nodes, $plan);
+
+                if ($run->refresh()->status === AiWorkflowRun::STATUS_ERROR) {
+                    throw new RuntimeException(sprintf(
+                        'Run [%s] errored inside a branch; last checkpoint intact.',
+                        $run->id,
+                    ));
+                }
+
+                $run->refresh();
+
+                continue;
+            }
+
             if ($outcome instanceof Delegate) {
                 $reply = $this->delegateToAgent($run, $outcome);
 
@@ -266,6 +286,132 @@ final class WorkflowEngine
 
             $this->logEvent($run->refresh(), 'paused', $wait->nodeKey, sprintf('Wait [%s].', $wait->resumeKey));
         });
+    }
+
+    /**
+     * Round-robin parallel branches with atomic per-step checkpoints:
+     * branch states live in the envelope metadata (branches key), so the
+     * single run row stays the only source of truth and the crash
+     * discipline holds — a throwing branch step marks the run error via
+     * the standard path (the drive loop's catch) without touching the
+     * last committed checkpoint. On join, mergeInto folds branch states
+     * into the main state and the pointer advances past the fork node.
+     *
+     * @param  array<string, WorkflowNode>  $nodes
+     * @param  list<string>  $plan
+     */
+    private function runBranches(AiWorkflowRun $run, WorkflowEnvelope $envelope, Branch $branch, array $nodes, array $plan): WorkflowEnvelope
+    {
+        // Validate branch targets exist and fingerprint covers them.
+        foreach ($branch->branches as $branchKey => $targets) {
+            foreach ($targets as $target) {
+                if (! isset($nodes[$target])) {
+                    throw new InvalidArgumentException(sprintf('Branch [%s] targets unknown node [%s].', $branchKey, $target));
+                }
+            }
+        }
+
+        $branchStates = [];
+        $pointers = [];
+
+        foreach ($branch->branches as $branchKey => $targets) {
+            $branchStates[$branchKey] = $envelope->state;
+            $pointers[$branchKey] = 0;
+        }
+
+        // Round-robin drive: one step per branch per pass, committing the
+        // combined envelope after each step (atomic checkpoint per step).
+        while (true) {
+            $advanced = false;
+
+            foreach ($branch->branches as $branchKey => $targets) {
+                $pointer = $pointers[$branchKey];
+
+                if ($pointer >= count($targets)) {
+                    continue; // Branch done.
+                }
+
+                $nodeKey = (string) $targets[$pointer];
+                $node = $nodes[$nodeKey];
+
+                $context = new WorkflowContext(
+                    $run->id,
+                    $run->definition_key,
+                    $branchStates[$branchKey],
+                    $run->user_id,
+                    $run->tenant_id,
+                );
+
+                $outcome = $node->execute($context)->for($nodeKey);
+
+                if ($outcome instanceof Fail) {
+                    DB::transaction(function () use ($run, $nodeKey, $outcome): void {
+                        $run->status = AiWorkflowRun::STATUS_ERROR;
+                        $run->error_message = $outcome->message;
+                        $run->save();
+
+                        $this->logEvent($run->refresh(), 'error', $nodeKey, $outcome->message);
+                    });
+
+                    return $envelope;
+                }
+
+                if ($outcome instanceof WaitFor) {
+                    // Waits inside branches are a day-3 concern; refuse
+                    // loudly rather than half-pause a fan-out.
+                    throw new InvalidArgumentException(sprintf(
+                        'Branch node [%s] cannot wait inside a branch; move the wait after the join.',
+                        $nodeKey,
+                    ));
+                }
+
+                if ($outcome instanceof Delegate) {
+                    $reply = $this->delegateToAgent($run, $outcome);
+                    $branchStates[$branchKey] = array_merge($branchStates[$branchKey], [$outcome->storeAs => $reply]);
+                    $pointers[$branchKey]++;
+                    $advanced = true;
+                } elseif ($outcome instanceof StateChange) {
+                    $branchStates[$branchKey] = array_merge($branchStates[$branchKey], $outcome->changes);
+                    $pointers[$branchKey]++;
+                    $advanced = true;
+                }
+
+                // Commit the combined envelope atomically after each step.
+                $combined = new WorkflowEnvelope(
+                    $envelope->schema,
+                    $envelope->state,
+                    $envelope->stepIndex,
+                    null,
+                    $envelope->nodeKey,
+                );
+                $combined = $combined->withBranches($branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced);
+                $this->commitEnvelope($run, $combined, 'step_completed', sprintf('Branch [%s] step [%s].', $branchKey, $nodeKey));
+            }
+
+            if (! $advanced) {
+                break; // All branches done: join.
+            }
+        }
+
+        // Join: fold branch states into the main state.
+        $joined = $envelope->state;
+
+        foreach ($branch->branches as $branchKey => $targets) {
+            foreach ($branch->mergeInto as $mergeKey) {
+                $joinedKey = $branch->namespaced ? $branchKey.'.'.$mergeKey : $mergeKey;
+                $joined[$joinedKey] = $branchStates[$branchKey][$mergeKey] ?? null;
+            }
+        }
+
+        $joined['joined.branches'] = array_keys($branch->branches);
+
+        return new WorkflowEnvelope(
+            $envelope->schema,
+            $joined,
+            $envelope->stepIndex + 1,
+            null,
+            $envelope->nodeKey,
+        );
     }
 
     /**

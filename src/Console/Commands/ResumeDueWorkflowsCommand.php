@@ -41,7 +41,14 @@ class ResumeDueWorkflowsCommand extends Command
         $dispatched = 0;
 
         foreach ($candidates as $run) {
-            $wakeAt = Carbon::parse((string) $run->metadata['wait_wake_at']);
+            $metadata = (array) ($run->metadata ?? []);
+            $wakeAtRaw = $metadata['wait_wake_at'] ?? null;
+
+            if (! is_string($wakeAtRaw)) {
+                continue;
+            }
+
+            $wakeAt = Carbon::parse($wakeAtRaw);
 
             if ($wakeAt->greaterThan($now)) {
                 continue;
