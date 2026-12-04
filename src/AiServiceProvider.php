@@ -16,6 +16,10 @@ use HomeSide\AiAgents\Console\Commands\RunEvalsCommand;
 use HomeSide\AiAgents\Console\Commands\SkillsSyncCommand;
 use HomeSide\AiAgents\Console\Commands\SyncAgentsCommand;
 use HomeSide\AiAgents\Console\Commands\UsageConsolidateCommand;
+use HomeSide\AiAgents\Console\Commands\WorkflowCancelCommand;
+use HomeSide\AiAgents\Console\Commands\WorkflowResumeCommand;
+use HomeSide\AiAgents\Console\Commands\WorkflowShowCommand;
+use HomeSide\AiAgents\Console\Commands\WorkflowStartCommand;
 use HomeSide\AiAgents\Context\ContextBuilder;
 use HomeSide\AiAgents\Context\ContextProvider;
 use HomeSide\AiAgents\Contracts\AuthorizesProposalDecisions;
@@ -347,6 +351,10 @@ final class AiServiceProvider extends ServiceProvider
             SkillsSyncCommand::class,
             ExpireProposalsCommand::class,
             RunEvalsCommand::class,
+            WorkflowStartCommand::class,
+            WorkflowResumeCommand::class,
+            WorkflowCancelCommand::class,
+            WorkflowShowCommand::class,
         ]);
     }
 
