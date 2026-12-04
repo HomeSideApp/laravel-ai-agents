@@ -9,6 +9,7 @@ use HomeSide\AiAgents\Execution\AiExecutionContextData;
 use HomeSide\AiAgents\Models\AiRun;
 use HomeSide\AiAgents\Models\AiWorkflowEvent;
 use HomeSide\AiAgents\Models\AiWorkflowRun;
+use HomeSide\AiAgents\Workflow\Contracts\HasRetryPolicy;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowDefinition;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowNode;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowPlannedDefinition;
@@ -174,7 +175,7 @@ final class WorkflowEngine
             );
 
             try {
-                $outcome = $node->execute($context)->for($nodeKey);
+                $outcome = $this->executeWithRetries($node, $context, $nodeKey);
             } catch (Throwable $e) {
                 // Crash pointer discipline: the exception left the run's
                 // last checkpoint intact; mark the run error + event.
@@ -289,6 +290,60 @@ final class WorkflowEngine
 
             $this->logEvent($run->refresh(), 'paused', $wait->nodeKey, sprintf('Wait [%s].', $wait->resumeKey));
         });
+    }
+
+    /**
+     * Execute a node honoring its retry policy (HasRetryPolicy): thrown
+     * exceptions retry up to maxAttempts with exponential in-process
+     * backoff; a Fail OUTCOME never retries (deliberate termination).
+     * Attempt events are logged for audit.
+     */
+    private function executeWithRetries(
+        WorkflowNode $node,
+        WorkflowContext $context,
+        string $nodeKey,
+    ): StepOutcome {
+        $maxAttempts = $node instanceof HasRetryPolicy
+            ? max(1, $node->maxAttempts())
+            : 1;
+        $baseBackoff = $node instanceof HasRetryPolicy
+            ? max(0, $node->backoffSeconds())
+            : 0;
+
+        $attempt = 0;
+
+        while (true) {
+            $attempt++;
+
+            try {
+                return $node->execute($context)->for($nodeKey);
+            } catch (Throwable $e) {
+                if ($attempt >= $maxAttempts) {
+                    throw $e;
+                }
+
+                $sleep = (int) min(
+                    $baseBackoff * (2 ** ($attempt - 1)),
+                    60,
+                );
+
+                $this->logAttemptEvent($context->runId, $nodeKey, $attempt, $sleep, $e);
+
+                if ($sleep > 0) {
+                    sleep($sleep);
+                }
+            }
+        }
+    }
+
+    private function logAttemptEvent(string $runId, string $nodeKey, int $attempt, int $sleep, Throwable $e): void
+    {
+        AiWorkflowEvent::create([
+            'ai_workflow_run_id' => $runId,
+            'type' => 'retrying',
+            'node_key' => $nodeKey,
+            'message' => sprintf('Attempt %d failed (%s); retrying in %ds.', $attempt, mb_substr($e->getMessage(), 0, 120), $sleep),
+        ]);
     }
 
     /**
