@@ -145,12 +145,24 @@ unresumable-by-design and marked as such).
 - **Privacy first**: workflow state belongs to the run owner; tenant
   scoping applies like every other subsystem.
 
-## Non-goals day one
+## Non-goals day one (shipped on day two)
 
-- No parallelism inside a run (sequential step pointer); a `Fork`/`Join`
-  composite is a natural day-two extension.
-- No timers/scheduled waits other than the queued resume job (cron-scheduled
-  wake-ups join later through the same WaitFor mechanism).
+- ~~No parallelism inside a run~~ — **Fork/Join shipped (day 2)**: the
+  `Branch` outcome fans out to parallel sub-branches driven round-robin
+  with atomic per-step checkpoints into branch-scoped envelopes inside
+  the single run row; the join folds branch state into the main state
+  (`mergeInto`, namespaced by branch key). Branch-only nodes stay out of
+  the linear plan via `WorkflowPlannedDefinition::plan()`; the drift
+  fingerprint keys nodes by name and includes the plan. Waits inside
+  branches refuse loudly (a branch cannot half-pause a fan-out).
+- ~~No timers/scheduled waits~~ — **Scheduled waits shipped (day 2)**:
+  `WaitFor(wakeAt, wakePayload)` pauses the run with a wake record
+  (metadata `wait_wake_at`/`wait_wake_payload`; a past wakeAt is a
+  construction error). The opt-in scheduler loop
+  (`ai-agents.workflow.schedule_enabled`) runs
+  `ai-agents:workflow:resume-due` every minute: paused runs whose wake
+  time arrived get a queued resume carrying the wake payload, which the
+  waiting node reads at its key.
 - No visual designer/graph editor; definitions are code, inspected via
   `workflow:show` (day-two maybe).
 - No cross-run coordination (joining/waiting on another run).

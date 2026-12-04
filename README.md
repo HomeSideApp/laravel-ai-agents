@@ -1078,6 +1078,14 @@ php artisan ai-agents:workflow:resume {run} --payload=input=dato
 php artisan ai-agents:workflow:show {run}   # status + full event log
 ```
 
+**Parallel branches**: a `Branch` outcome fans out node lists into
+round-robin sub-branches with atomic per-step checkpoints, joining into the
+main state when all branches finish (`WorkflowPlannedDefinition::plan()`
+declares the linear plan). **Scheduled waits**: `WaitFor(wakeAt,
+wakePayload)` pauses until the moment arrives — enable
+`ai-agents.workflow.schedule_enabled` and the `resume-due` loop dispatches
+queued resumes automatically.
+
 ## Conversation memory
 
 Agents that declare memory through Laravel AI's native
