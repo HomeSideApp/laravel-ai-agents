@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace HomeSide\AiAgents\Workflow;
 
+use HomeSide\AiAgents\AiAgentManager;
+use HomeSide\AiAgents\Execution\AiExecutionContextData;
+use HomeSide\AiAgents\Models\AiRun;
 use HomeSide\AiAgents\Models\AiWorkflowEvent;
 use HomeSide\AiAgents\Models\AiWorkflowRun;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowDefinition;
@@ -28,6 +31,7 @@ final class WorkflowEngine
     public function __construct(
         private readonly DefinitionValidator $validator,
         private readonly WorkflowStatePolicy $statePolicy,
+        private readonly ?AiAgentManager $agents = null,
     ) {}
 
     /**
@@ -180,6 +184,12 @@ final class WorkflowEngine
                 throw $e;
             }
 
+            if ($outcome instanceof Delegate && $this->agents === null) {
+                throw new RuntimeException(
+                    sprintf('Node [%s] delegates to an agent but no AiAgentManager was provided to the engine.', $nodeKey),
+                );
+            }
+
             if ($outcome instanceof WaitFor) {
                 $this->pause($run, $envelope, $outcome);
 
@@ -196,6 +206,21 @@ final class WorkflowEngine
                 });
 
                 return $run->refresh();
+            }
+
+            if ($outcome instanceof Delegate) {
+                $reply = $this->delegateToAgent($run, $outcome);
+
+                $envelope = new WorkflowEnvelope(
+                    $envelope->schema,
+                    array_merge($envelope->state, [$outcome->storeAs => $reply]),
+                    $envelope->stepIndex + 1,
+                    null,
+                    $nodeKey,
+                );
+
+                $this->commitEnvelope($run, $envelope, 'step_completed', null);
+                $run->refresh();
             }
 
             if ($outcome instanceof StateChange) {
@@ -280,6 +305,37 @@ final class WorkflowEngine
 
             $this->logEvent($run->refresh(), 'error', $nodeKey, $e->getMessage());
         });
+    }
+
+    /**
+     * Agent delegation through AiAgentManager: privacy gate, firewall and
+     * execution recording apply unchanged; the reply becomes state. The
+     * recorded run is flagged with the workflow coordinates.
+     */
+    private function delegateToAgent(AiWorkflowRun $run, Delegate $delegate): string
+    {
+        $result = $this->agents->run(
+            agentKey: $delegate->agentKey,
+            context: new AiExecutionContextData(
+                userId: $run->user_id ?? 0,
+                tenantId: $run->tenant_id,
+            ),
+            userMessage: $delegate->message,
+        );
+
+        // Flag the delegated run as workflow traffic (audit/spend).
+        $aiRun = AiRun::query()->find($result->runId);
+
+        if ($aiRun !== null) {
+            $aiRun->metadata = array_merge((array) $aiRun->metadata, [
+                'workflow.definition' => $run->definition_key,
+                'workflow.run_id' => $run->id,
+                'workflow.node' => $delegate->nodeKey ?? '',
+            ]);
+            $aiRun->save();
+        }
+
+        return $result->reply;
     }
 
     /**
