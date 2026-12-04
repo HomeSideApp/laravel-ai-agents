@@ -1081,10 +1081,15 @@ php artisan ai-agents:workflow:show {run}   # status + full event log
 **Parallel branches**: a `Branch` outcome fans out node lists into
 round-robin sub-branches with atomic per-step checkpoints, joining into the
 main state when all branches finish (`WorkflowPlannedDefinition::plan()`
-declares the linear plan). **Scheduled waits**: `WaitFor(wakeAt,
-wakePayload)` pauses until the moment arrives — enable
-`ai-agents.workflow.schedule_enabled` and the `resume-due` loop dispatches
-queued resumes automatically.
+declares the linear plan) — and a branch may WAIT (the family pauses, the
+payload lands branch-scoped, resume re-drives only what is pending).
+**Scheduled waits**: `WaitFor(wakeAt, wakePayload)` pauses until the moment
+arrives — enable `ai-agents.workflow.schedule_enabled` and the `resume-due`
+loop dispatches queued resumes automatically. **Guardrails**: `ttlSeconds`
+expires stale pauses (`ai-agents:workflow:expire`), nodes may declare
+`HasRetryPolicy` (maxAttempts + backoff, per-attempt audit events), and
+`AwaitSignal` coordinates runs across each other via scoped
+`SignalDispatcher::send` deliveries.
 
 ## Conversation memory
 

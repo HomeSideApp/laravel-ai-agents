@@ -145,6 +145,22 @@ unresumable-by-design and marked as such).
 - **Privacy first**: workflow state belongs to the run owner; tenant
   scoping applies like every other subsystem.
 
+## Day three additions
+
+- **Expiry**: `WaitFor(ttlSeconds)` records `wait_expires_at`; the
+  `ai-agents:workflow:expire` marks stale paused runs as errors with an
+  error event — stale waits never sit forever.
+- **Retry policy**: nodes implementing `HasRetryPolicy` retry thrown
+  exceptions up to `maxAttempts()` with capped exponential backoff, one
+  `retrying` audit event per failed attempt; `Fail` outcomes never retry.
+- **Waits inside branches**: a branch `WaitFor` pauses the whole family
+  with finished branches' states and pointers frozen in the envelope;
+  the wait key is NODE-keyed (`branch.<nodeKey>.<resumeKey>`), resume
+  re-drives only the unfinished branches before the join.
+- **Cross-run signals**: `AwaitSignal` pauses under the SIGNAL key space
+  (`signal.<namespace>.<name>`); `SignalDispatcher::send` delivers scoped
+  payloads (sender's user/tenant guard) to awaiting runs.
+
 ## Non-goals day one (shipped on day two)
 
 - ~~No parallelism inside a run~~ — **Fork/Join shipped (day 2)**: the
