@@ -240,6 +240,25 @@ final class WorkflowEngine
                 );
             }
 
+            if ($outcome instanceof AwaitSignal) {
+                // Cross-run wait: pause with the SIGNAL key so the
+                // dispatcher can find this run; store_as tells delivery
+                // where the payload lands.
+                DB::transaction(function () use ($run, $outcome): void {
+                    $run->status = AiWorkflowRun::STATUS_PAUSED;
+                    $run->wait_key = $outcome->key();
+                    $run->wait_prompt = sprintf('Awaiting signal [%s].', $outcome->key());
+                    $run->metadata = array_merge((array) $run->metadata, [
+                        'wait_options' => ['signal' => true],
+                    ]);
+                    $run->save();
+
+                    $this->logEvent($run->refresh(), 'paused', $outcome->nodeKey, sprintf('Signal [%s].', $outcome->key()));
+                });
+
+                return $run->refresh();
+            }
+
             if ($outcome instanceof WaitFor) {
                 $this->pause($run, $envelope, $outcome);
 
