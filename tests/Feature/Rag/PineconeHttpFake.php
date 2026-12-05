@@ -76,6 +76,41 @@ final class PineconeHttpFake
             return $respond(['matches' => $matches]);
         }
 
+        // POST /vectors/list — paginated vector ids per namespace
+        if ($method === 'POST' && $path === '/vectors/list') {
+            $namespace = (string) ($body['namespace'] ?? '');
+            $points = $this->namespaces[$namespace] ?? [];
+            $ids = array_map(fn ($point) => $point['id'], $points);
+
+            $limit = (int) ($body['limit'] ?? 100);
+            $offset = (int) ($body['paginationToken'] ?? 0);
+            $ids = array_slice($ids, $offset, $limit);
+            $next = $offset + $limit < count($this->namespaces[$namespace] ?? []) ? (string) ($offset + $limit) : null;
+
+            $result = ['vectorIds' => $ids];
+
+            if ($next !== null) {
+                $result['paginationToken'] = $next;
+            }
+
+            return $respond($result);
+        }
+
+        // POST /vectors/fetch — batch metadata by ids
+        if ($method === 'POST' && $path === '/vectors/fetch') {
+            $namespace = (string) ($body['namespace'] ?? '');
+            $wanted = array_flip((array) ($body['ids'] ?? []));
+            $vectors = [];
+
+            foreach ($this->namespaces[$namespace] ?? [] as $point) {
+                if (isset($wanted[$point['id']])) {
+                    $vectors[$point['id']] = ['id' => $point['id'], 'metadata' => $point['metadata']];
+                }
+            }
+
+            return $respond(['vectors' => $vectors]);
+        }
+
         // POST /vectors/delete
         if ($method === 'POST' && $path === '/vectors/delete') {
             $namespace = (string) ($body['namespace'] ?? '');

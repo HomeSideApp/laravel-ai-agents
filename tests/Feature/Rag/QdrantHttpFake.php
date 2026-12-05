@@ -70,6 +70,30 @@ final class QdrantHttpFake
             return $responseFactory(['result' => $hits]);
         }
 
+        // POST /collections/{name}/points/scroll
+        if ($method === 'POST' && preg_match('#^/collections/([^/]+)/points/scroll$#', $path, $m)) {
+            $points = $this->scoped($m[1], $body['filter'] ?? []);
+
+            usort($points, fn ($a, $b) => [(string) ($a['payload']['document_key'] ?? ''), (int) ($a['payload']['chunk_index'] ?? 0)]
+                    <=> [(string) ($b['payload']['document_key'] ?? ''), (int) ($b['payload']['chunk_index'] ?? 0)]);
+
+            $offset = $body['offset'] ?? null;
+
+            if ($offset !== null) {
+                $points = array_slice($points, (int) $offset);
+            }
+
+            $limit = (int) ($body['limit'] ?? 100);
+            $page = array_slice($points, 0, $limit);
+            $result = ['points' => $page];
+
+            if (count($points) > $limit) {
+                $result['next_page_offset'] = $limit + (int) ($offset ?? 0);
+            }
+
+            return $responseFactory(['result' => $result]);
+        }
+
         // POST /collections/{name}/points/count
         if ($method === 'POST' && preg_match('#^/collections/([^/]+)/points/count$#', $path, $m)) {
             return $responseFactory([

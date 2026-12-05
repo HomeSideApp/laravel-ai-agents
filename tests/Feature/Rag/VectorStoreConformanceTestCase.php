@@ -167,6 +167,82 @@ abstract class VectorStoreConformanceTestCase extends TestCase
     }
 
     /**
+     * Chunk listing is scope-isolated, deterministic and vector-free.
+     */
+    public function test_chunks_lists_the_scope_sorted_without_vectors(): void
+    {
+        $store = $this->makeStore();
+
+        $store->upsert(RagFilter::collection('books')->forUser(7), [
+            $this->embed('doc-b', 0, 'second doc', $this->vector()),
+            $this->embed('doc-a', 1, 'later index first doc', $this->vector()),
+            $this->embed('doc-a', 0, 'first', $this->vector()),
+        ]);
+        $store->upsert(RagFilter::collection('books')->forUser(9), [
+            $this->embed('doc-z', 0, 'other user', $this->vector()),
+        ]);
+
+        $chunks = $store->chunks(RagFilter::collection('books')->forUser(7));
+
+        $this->assertSame(
+            ['doc-a:0', 'doc-a:1', 'doc-b:0'],
+            array_map(fn (RagChunk $chunk) => $chunk->documentKey.':'.$chunk->index, $chunks),
+            'Listing runs document by document, index by index.',
+        );
+        $this->assertSame('first', $chunks[0]->text);
+        $this->assertNull($chunks[0]->vector, 'Listing never ships vectors.');
+        $this->assertSame(self::FINGERPRINT, $chunks[0]->profileFingerprint);
+        $this->assertNotNull($chunks[0]->id, 'Listing exposes the stored chunk id.');
+    }
+
+    public function test_chunks_honour_limit_and_cursor(): void
+    {
+        $store = $this->makeStore();
+        $filter = RagFilter::collection('books');
+
+        $store->upsert($filter, [
+            $this->embed('doc-a', 0, 'a0', $this->vector()),
+            $this->embed('doc-a', 1, 'a1', $this->vector()),
+            $this->embed('doc-b', 0, 'b0', $this->vector()),
+            $this->embed('doc-c', 0, 'c0', $this->vector()),
+        ]);
+
+        $first = $store->chunks($filter, 2);
+        $this->assertEqualsCanonicalizing(
+            ['doc-a:0', 'doc-a:1'],
+            array_map(fn (RagChunk $chunk) => $chunk->documentKey.':'.$chunk->index, $first),
+        );
+
+        $last = $first[count($first) - 1];
+        $second = $store->chunks($filter, 2, $last->documentKey, $last->index);
+        $this->assertEqualsCanonicalizing(
+            ['doc-b:0', 'doc-c:0'],
+            array_map(fn (RagChunk $chunk) => $chunk->documentKey.':'.$chunk->index, $second),
+        );
+    }
+
+    public function test_chunks_never_cross_scope_boundaries(): void
+    {
+        $store = $this->makeStore();
+
+        $store->upsert(RagFilter::collection('docs')->forTenant(1), [
+            $this->embed('doc', 0, 'one', $this->vector()),
+        ]);
+        $store->upsert(RagFilter::collection('docs')->forTenant(2), [
+            $this->embed('doc', 0, 'two', $this->vector()),
+        ]);
+        $store->upsert(RagFilter::collection('other'), [
+            $this->embed('doc', 0, 'other collection', $this->vector()),
+        ]);
+
+        $this->assertSame(
+            ['one'],
+            array_map(fn (RagChunk $chunk) => $chunk->text, $store->chunks(RagFilter::collection('docs')->forTenant(1))),
+        );
+        $this->assertSame([], $store->chunks(RagFilter::collection('mystery')));
+    }
+
+    /**
      * @param  list<float>  $vector
      */
     protected function embed(string $document, int $index, string $text, array $vector): RagChunk

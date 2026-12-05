@@ -137,6 +137,46 @@ final class PgVectorVectorStore implements VectorStore
         return $this->scopedQuery($filter)->delete();
     }
 
+    public function chunks(RagFilter $filter, int $limit = 100, ?string $afterDocumentKey = null, ?int $afterChunkIndex = null): array
+    {
+        $limit = max(0, $limit);
+
+        if ($limit === 0) {
+            return [];
+        }
+
+        $query = $this->scopedQuery($filter)
+            ->select('id', 'document_key', 'chunk_index', 'text', 'metadata', 'profile_fingerprint');
+
+        // Keyset pagination on (document_key, chunk_index): a later page
+        // never shifts when documents are inserted or deleted mid-run.
+        if ($afterDocumentKey !== null) {
+            $query = $query->where(function ($cursor) use ($afterDocumentKey, $afterChunkIndex): void {
+                $cursor->where('document_key', '>', $afterDocumentKey)
+                    ->orWhere(function ($inside) use ($afterDocumentKey, $afterChunkIndex): void {
+                        $inside->where('document_key', '=', $afterDocumentKey)
+                            ->where('chunk_index', '>', $afterChunkIndex ?? -1);
+                    });
+            });
+        }
+
+        $rows = $query
+            ->orderBy('document_key')
+            ->orderBy('chunk_index')
+            ->limit($limit)
+            ->get();
+
+        return $rows->map(fn ($row) => new RagChunk(
+            documentKey: (string) $row->document_key,
+            index: (int) $row->chunk_index,
+            text: (string) $row->text,
+            metadata: $row->metadata === null ? null : json_decode((string) $row->metadata, true),
+            vector: null,
+            profileFingerprint: (string) $row->profile_fingerprint,
+            id: (string) $row->id,
+        ))->all();
+    }
+
     /**
      * A pgvector literal: '[0.25,-1.0,...]'.
      *

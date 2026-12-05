@@ -54,6 +54,26 @@ interface VectorStore
     public function search(RagFilter $filter, array $queryVector, int $k, float $minScore): array;
 
     /**
+     * List the stored chunks of one scope for admin visibility.
+     *
+     * Inventory, not retrieval: results run document by document and index
+     * by index, without vectors (search is the vector path) and without
+     * exhausting deep pages eagerly. A scope with no rows returns []
+     * exactly like an empty scope. Keyset cursoring keeps every page stable:
+     * hand back the last chunk's document key and index for the next page.
+     *
+     * Text comes back exactly as the store holds it (ChunkContentPolicy
+     * decides what that is), so listing is never a plaintext side channel.
+     *
+     * @param  RagFilter  $filter  Scope to list; constraints narrow exactly like search.
+     * @param  int  $limit  Maximum chunks per page.
+     * @param  string|null  $afterDocumentKey  Keyset: first document of the page.
+     * @param  int|null  $afterChunkIndex  Keyset: first index inside that document.
+     * @return list<RagChunk> Ordered by (document key, chunk index); chunk vectors are null.
+     */
+    public function chunks(RagFilter $filter, int $limit = 100, ?string $afterDocumentKey = null, ?int $afterChunkIndex = null): array;
+
+    /**
      * Delete every chunk of one document within the filter's scope.
      *
      * @return int The number of chunks deleted.

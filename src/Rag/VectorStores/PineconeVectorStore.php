@@ -182,6 +182,85 @@ final class PineconeVectorStore implements VectorStore
         return $count;
     }
 
+    public function chunks(RagFilter $filter, int $limit = 100, ?string $afterDocumentKey = null, ?int $afterChunkIndex = null): array
+    {
+        $limit = max(0, $limit);
+
+        if ($limit === 0) {
+            return [];
+        }
+
+        $namespace = $this->safeNamespace($filter->collection);
+
+        // Inventory, not retrieval: page ids (bounded walk), batch-fetch
+        // metadata, then sort and cursor client-side. Pinecone's list
+        // endpoint is scope-agnostic, so the metadata filter applies here
+        // — scope rows never leave the client unfiltered, and deep
+        // listings belong to the database-backed drivers.
+        $ids = [];
+        $token = null;
+
+        for ($page = 0; $page < 25; $page++) {
+            $body = array_filter([
+                'namespace' => $namespace,
+                'limit' => max($limit, 100),
+                'paginationToken' => $token,
+            ], fn ($value) => $value !== null);
+
+            $list = $this->client()->post('/vectors/list', $body);
+            $this->failOnError($list, 'Pinecone list failed');
+
+            $ids = array_merge($ids, (array) $list->json('vectorIds', []));
+            $token = $list->json('paginationToken');
+
+            if ($token === null) {
+                break;
+            }
+        }
+
+        $ids = array_values(array_unique($ids));
+        $chunks = [];
+
+        foreach (array_chunk($ids, 100) as $batch) {
+            $fetched = $this->client()->post('/vectors/fetch', ['namespace' => $namespace, 'ids' => $batch]);
+            $this->failOnError($fetched, 'Pinecone fetch failed');
+
+            foreach ($fetched->json('vectors', []) as $id => $vector) {
+                $metadata = $vector['metadata'] ?? [];
+
+                if (! $this->matchesMetadata($filter, $metadata)) {
+                    continue;
+                }
+
+                $chunks[$id] = [
+                    'id' => (string) $id,
+                    'document' => (string) ($metadata['document_key'] ?? ''),
+                    'index' => (int) ($metadata['chunk_index'] ?? 0),
+                    'metadata' => $metadata,
+                ];
+            }
+        }
+
+        $all = array_values($chunks);
+        usort($all, fn (array $a, array $b) => [$a['document'], $a['index']] <=> [$b['document'], $b['index']]);
+
+        if ($afterDocumentKey !== null) {
+            $all = array_values(array_filter($all, fn (array $chunk) => [$chunk['document'], $chunk['index']] > [$afterDocumentKey, $afterChunkIndex ?? -1]));
+        }
+
+        return array_map(fn (array $chunk) => new RagChunk(
+            documentKey: $chunk['document'],
+            index: $chunk['index'],
+            text: (string) ($chunk['metadata']['text'] ?? ''),
+            metadata: $chunk['metadata']['metadata'] ?? null,
+            vector: null,
+            profileFingerprint: isset($chunk['metadata']['profile_fingerprint'])
+                ? (string) $chunk['metadata']['profile_fingerprint']
+                : null,
+            id: $chunk['id'],
+        ), array_slice($all, 0, $limit));
+    }
+
     /**
      * Deterministic chunk id: the same scope/document/chunk always maps
      * to the same id, so re-upserting a document replaces it — Pinecone
@@ -217,6 +296,23 @@ final class PineconeVectorStore implements VectorStore
         }
 
         return $conditions;
+    }
+
+    /**
+     * Scope metadata check client-side, mirroring {@see metadataFilter()}:
+     * listing pages are unscoped on the wire, so scope applies here.
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    private function matchesMetadata(RagFilter $filter, array $metadata): bool
+    {
+        foreach ($this->metadataFilter($filter) as $key => $condition) {
+            if (($metadata[$key] ?? null) !== $condition['$eq']) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -195,6 +195,73 @@ final class QdrantVectorStore implements VectorStore
         return $count;
     }
 
+    public function chunks(RagFilter $filter, int $limit = 100, ?string $afterDocumentKey = null, ?int $afterChunkIndex = null): array
+    {
+        $limit = max(0, $limit);
+
+        if ($limit === 0) {
+            return [];
+        }
+
+        // Inventory, not retrieval: walk scroll pages (bounded), then sort
+        // and cursor client-side. The walk cap keeps a runaway index from
+        // turning one admin request into an unbounded scan; deep listings
+        // belong to the database-backed drivers.
+        $points = [];
+        $offset = null;
+        $pageLimit = max($limit, 100);
+
+        for ($page = 0; $page < 25; $page++) {
+            $body = array_filter([
+                'filter' => $this->payloadFilter($filter),
+                'limit' => $pageLimit,
+                'with_payload' => true,
+                'offset' => $offset,
+            ], fn ($value) => $value !== null);
+
+            $response = $this->client()->post(
+                '/collections/'.$this->safeCollection($filter->collection).'/points/scroll',
+                $body,
+            );
+
+            $this->failOnError($response, 'Qdrant scroll failed');
+
+            foreach ($response->json('result.points', []) as $point) {
+                $points[] = ['id' => (string) ($point['id'] ?? ''), 'payload' => $point['payload'] ?? []];
+            }
+
+            $offset = $response->json('result.next_page_offset');
+
+            if ($offset === null) {
+                break;
+            }
+        }
+
+        // Qdrant makes no pagination-order promise: sort here so every
+        // page of the keyset contract stays deterministic.
+        usort($points, fn (array $a, array $b) => [(string) ($a['payload']['document_key'] ?? ''), (int) ($a['payload']['chunk_index'] ?? 0)]
+                <=> [(string) ($b['payload']['document_key'] ?? ''), (int) ($b['payload']['chunk_index'] ?? 0)]);
+
+        if ($afterDocumentKey !== null) {
+            $points = array_values(array_filter($points, function (array $point) use ($afterDocumentKey, $afterChunkIndex): bool {
+                return [(string) ($point['payload']['document_key'] ?? ''), (int) ($point['payload']['chunk_index'] ?? 0)]
+                    > [$afterDocumentKey, $afterChunkIndex ?? -1];
+            }));
+        }
+
+        return array_map(fn (array $point) => new RagChunk(
+            documentKey: (string) ($point['payload']['document_key'] ?? ''),
+            index: (int) ($point['payload']['chunk_index'] ?? 0),
+            text: (string) ($point['payload']['text'] ?? ''),
+            metadata: $point['payload']['metadata'] ?? null,
+            vector: null,
+            profileFingerprint: isset($point['payload']['profile_fingerprint'])
+                ? (string) $point['payload']['profile_fingerprint']
+                : null,
+            id: $point['id'],
+        ), array_slice($points, 0, $limit));
+    }
+
     /**
      * Scope payload filter: a null constraint is not narrowed; a set one
      * is a hard must.

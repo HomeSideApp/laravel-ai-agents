@@ -119,6 +119,39 @@ final class InMemoryVectorStore implements VectorStore
         return $this->dropInScope($filter, $documentKey);
     }
 
+    public function chunks(RagFilter $filter, int $limit = 100, ?string $afterDocumentKey = null, ?int $afterChunkIndex = null): array
+    {
+        $rows = [];
+
+        foreach ($this->rows as $id => $row) {
+            if (! $this->matches($filter, $row)) {
+                continue;
+            }
+
+            if ($afterDocumentKey !== null) {
+                $position = [$row['document'], $row['index']] <=> [$afterDocumentKey, $afterChunkIndex ?? -1];
+
+                if ($position < 1) {
+                    continue;
+                }
+            }
+
+            $rows[] = $row + ['id' => $id];
+        }
+
+        usort($rows, fn (array $a, array $b) => [$a['document'], $a['index']] <=> [$b['document'], $b['index']]);
+
+        return array_map(fn (array $row) => new RagChunk(
+            documentKey: (string) $row['document'],
+            index: (int) $row['index'],
+            text: $row['text'],
+            metadata: $row['metadata'],
+            vector: null,
+            profileFingerprint: $row['fingerprint'],
+            id: $row['id'],
+        ), array_slice($rows, 0, max(0, $limit)));
+    }
+
     public function deleteAll(RagFilter $filter): int
     {
         $deleted = 0;
