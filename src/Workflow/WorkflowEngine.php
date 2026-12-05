@@ -84,13 +84,25 @@ final class WorkflowEngine
      * Resume a run: applies the resume payload to the active wait key
      * (when the run is paused with one) and continues driving the plan.
      *
+     * `$resumeExpired` re-drives runs that expired (error with the
+     * 'expired' marker): an admin decision lifts the pause, the error
+     * clears, and the waiting node re-executes — its TTL restarts, so
+     * the deadline refreshes instead of the run dying in a loop.
+     *
      * @param  mixed  $payload  Stored at the wait key; nodes read it as state.
      */
-    public function resume(string $runId, WorkflowDefinition $definition, mixed $payload = null): AiWorkflowRun
+    public function resume(string $runId, WorkflowDefinition $definition, mixed $payload = null, bool $resumeExpired = false): AiWorkflowRun
     {
         $run = AiWorkflowRun::query()->findOrFail($runId);
 
-        if (! in_array($run->status, [AiWorkflowRun::STATUS_RUNNING, AiWorkflowRun::STATUS_PAUSED], true)) {
+        if (! $resumeExpired && $run->status === AiWorkflowRun::STATUS_ERROR) {
+            throw new InvalidArgumentException(sprintf(
+                'Run [%s] is in error; pass resumeExpired to revive it (verify and fix first).',
+                $runId,
+            ));
+        }
+
+        if (! in_array($run->status, [AiWorkflowRun::STATUS_RUNNING, AiWorkflowRun::STATUS_PAUSED, AiWorkflowRun::STATUS_ERROR], true)) {
             throw new InvalidArgumentException(sprintf('Run [%s] is not resumable in status [%s].', $runId, $run->status));
         }
 
@@ -107,6 +119,28 @@ final class WorkflowEngine
         }
 
         $nodes = $this->nodesOf($definition);
+
+        if ($run->status === AiWorkflowRun::STATUS_ERROR && $resumeExpired) {
+            // Expired run revival: the error message is a TTL expiry; the
+            // checkpoint is intact, so revive to paused semantics — the
+            // waiting node re-executes with whatever payload arrives, and a
+            // fresh pause record restarts its TTL clock. Cancelled runs
+            // NEVER revive.
+            if (str_contains((string) $run->error_message, 'expired')) {
+                DB::transaction(function () use ($run): void {
+                    $run->status = AiWorkflowRun::STATUS_PAUSED;
+                    $run->error_message = null;
+                    $run->save();
+
+                    $this->logEvent($run->refresh(), 'resumed', $run->node_key, 'Expired run revived by operator; TTL restarts.');
+                });
+            } else {
+                throw new InvalidArgumentException(sprintf(
+                    'Run [%s] failed with a non-expiry error; fix the cause before reviving.',
+                    $runId,
+                ));
+            }
+        }
 
         if ($run->status === AiWorkflowRun::STATUS_PAUSED) {
             if ($run->wait_key === null) {
