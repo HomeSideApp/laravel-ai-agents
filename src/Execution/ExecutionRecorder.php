@@ -177,17 +177,43 @@ class ExecutionRecorder
      * Sets status to 'error' and stores the code (e.g. 'execution_failed');
      * the human-readable message stays wherever the caller reported it.
      *
+     * When the provider reported usage before the failure (a stream error
+     * can carry the tokens consumed until the stream died), filling them
+     * here keeps the run's spend visible and prices it with the provider's
+     * pricing at record time.
+     *
      * @param  AiRun  $run  The run row to update.
      * @param  string  $error  Short error code persisted in error_code.
+     * @param  AiUsageData|null  $usage  Usage reported before the failure, when available.
+     * @param  int|null  $latencyMs  Wall time spent before the failure.
      */
     public function recordError(
         AiRun $run,
         string $error,
+        ?AiUsageData $usage = null,
+        ?int $latencyMs = null,
     ): void {
-        $run->update([
+        $run->fill([
             'status' => 'error',
             'error_code' => $error,
         ]);
+
+        if ($usage !== null) {
+            $run->fill([
+                'input_tokens' => $usage->inputTokens,
+                'output_tokens' => $usage->outputTokens,
+                'cached_tokens' => $usage->cachedTokens,
+                'duration_ms' => $latencyMs ?? $run->duration_ms,
+            ]);
+            // Price the tokens the provider burned before dying. The run's
+            // provider attribution was set before the SDK call, so pricing
+            // follows the same snapshot rule as recordResult.
+            $run->estimated_cost = $this->estimateCost($run);
+        } elseif ($latencyMs !== null) {
+            $run->fill(['duration_ms' => $latencyMs]);
+        }
+
+        $run->save();
     }
 
     /**
@@ -203,6 +229,7 @@ class ExecutionRecorder
      * @param  string  $status  Attempt outcome (e.g. 'ok', 'error').
      * @param  int  $latencyMs  Wall-clock duration of the attempt in ms.
      * @param  string|null  $error  Optional error code when the attempt failed.
+     * @param  AiUsageData|null  $usage  Usage the provider reported before the attempt failed.
      * @return AiExecutionAttempt The created attempt row.
      */
     public function recordAttempt(
@@ -213,6 +240,7 @@ class ExecutionRecorder
         string $status,
         int $latencyMs,
         ?string $error = null,
+        ?AiUsageData $usage = null,
     ): AiExecutionAttempt {
         return AiExecutionAttempt::create([
             'ai_run_id' => $run->id,
@@ -221,6 +249,8 @@ class ExecutionRecorder
             'status' => $status,
             'error_code' => $error,
             'duration_ms' => $latencyMs,
+            'input_tokens' => $usage?->inputTokens,
+            'output_tokens' => $usage?->outputTokens,
         ]);
     }
 

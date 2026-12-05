@@ -36,6 +36,7 @@ use HomeSide\AiAgents\Providers\ProviderResolver;
 use Illuminate\Database\Eloquent\Model;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\RemembersConversations;
+use Laravel\Ai\Exceptions\StreamErrorException;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use RuntimeException;
 
@@ -352,8 +353,9 @@ class AiAgentManager
 
             $run->refresh();
             if ($run->status !== 'cancelled') {
-                $this->recorder->recordError($run, 'execution_failed');
-                $this->recorder->recordAttempt($run, 1, $providerName, $modelName, 'error', $latencyMs, 'execution_failed');
+                $partialUsage = $this->usageFromFailure($e);
+                $this->recorder->recordError($run, 'execution_failed', $partialUsage, $latencyMs);
+                $this->recorder->recordAttempt($run, 1, $providerName, $modelName, 'error', $latencyMs, 'execution_failed', $partialUsage);
             }
 
             throw new RuntimeException(
@@ -361,6 +363,39 @@ class AiAgentManager
                 previous: $e,
             );
         }
+    }
+
+    /**
+     * Recover the usage the provider reported before an execution failed.
+     *
+     * A StreamErrorException (the provider ended the stream without
+     * completing the step) carries the provider's own Error event, whose
+     * usage field holds the tokens consumed until the stream died. Walk the
+     * exception chain so failover wrappers never hide it. Without such a
+     * link, the failure reports no usage and the run records unknown token
+     * counts, exactly as before.
+     */
+    private function usageFromFailure(\Throwable $e): ?AiUsageData
+    {
+        for ($exception = $e; $exception !== null; $exception = $exception->getPrevious()) {
+            if ($exception instanceof StreamErrorException) {
+                $usage = $exception->error?->usage;
+
+                if ($usage === null) {
+                    return null;
+                }
+
+                return new AiUsageData(
+                    inputTokens: $usage->inputTokens,
+                    outputTokens: $usage->outputTokens,
+                    totalTokens: $usage->inputTokens + $usage->outputTokens,
+                    latencyMs: 0, // duration lands on the failing run separately
+                    cachedTokens: $usage->cacheReadInputTokens,
+                );
+            }
+        }
+
+        return null;
     }
 
     /**

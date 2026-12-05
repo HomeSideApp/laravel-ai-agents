@@ -10,6 +10,7 @@ use Laravel\Ai\Approvals\Decisions;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\AgentInput;
 use Laravel\Ai\Enums\Lab;
+use Laravel\Ai\Exceptions\StreamErrorException;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Meta;
@@ -38,6 +39,13 @@ final class SdkBoundaryAgent extends DummyAgent implements AcceptsRuntimeConfigu
      */
     public bool $shouldThrow = false;
 
+    /**
+     * When set, prompt() throws this exception; a StreamErrorException
+     * carrying a provider Error event has the usage the provider reported
+     * before the stream failed.
+     */
+    public ?StreamErrorException $failureException = null;
+
     public ?TextUsage $usage = null;
 
     /** @var array<string, int|float> */
@@ -61,6 +69,10 @@ final class SdkBoundaryAgent extends DummyAgent implements AcceptsRuntimeConfigu
         ?string $model = null,
         ?int $timeout = null,
     ): AgentResponse {
+        if ($this->failureException !== null) {
+            throw $this->failureException;
+        }
+
         if ($this->shouldThrow) {
             throw new \RuntimeException('simulated model failure');
         }
