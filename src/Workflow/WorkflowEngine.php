@@ -505,7 +505,7 @@ final class WorkflowEngine
                     $run->tenant_id,
                 );
 
-                $outcome = $node->execute($context)->for($nodeKey);
+                $outcome = $this->executeWithRetries($node, $context, $nodeKey);
 
                 if ($outcome instanceof Fail) {
                     DB::transaction(function () use ($run, $nodeKey, $outcome): void {
@@ -670,7 +670,7 @@ final class WorkflowEngine
                     $run->tenant_id,
                 );
 
-                $outcome = $node->execute($context)->for($nodeKey);
+                $outcome = $this->executeWithRetries($node, $context, $nodeKey);
 
                 if ($outcome instanceof Fail) {
                     DB::transaction(function () use ($run, $nodeKey, $outcome): void {
