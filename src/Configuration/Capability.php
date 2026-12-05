@@ -152,6 +152,13 @@ enum Capability: string
             'openai-compatible' => [
                 self::Text, self::Streaming,
             ],
+            // SDK 1.5: the cloud model gateway and the Open Responses driver
+            // both speak OpenAI-style text, tools, structured output and
+            // streaming. Embeddings stay off the baseline while the SDK
+            // providers declare TextProvider only.
+            'laravel-cloud', 'open-responses' => [
+                self::Text, self::StructuredOutput, self::Tools, self::Streaming,
+            ],
             default => [
                 self::Text,
             ],

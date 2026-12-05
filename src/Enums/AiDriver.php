@@ -33,6 +33,8 @@ enum AiDriver: string
     case ElevenLabs = 'eleven';
     case Jina = 'jina';
     case VoyageAI = 'voyageai';
+    case LaravelCloud = 'laravel-cloud';
+    case OpenResponses = 'open-responses';
 
     /**
      * Get the human-readable label for the driver.
@@ -57,6 +59,8 @@ enum AiDriver: string
             self::ElevenLabs => 'ElevenLabs',
             self::Jina => 'Jina AI',
             self::VoyageAI => 'Voyage AI',
+            self::LaravelCloud => 'Laravel Cloud Model Gateway',
+            self::OpenResponses => 'Open Responses',
         };
     }
 
@@ -85,7 +89,8 @@ enum AiDriver: string
             self::OpenAI, self::Anthropic, self::Gemini, self::Groq,
             self::XAI, self::DeepSeek, self::Mistral, self::OpenRouter,
             self::Cohere, self::TypeSafe, self::Azure, self::Bedrock,
-            self::ElevenLabs, self::Jina, self::VoyageAI => PrivacyLevel::Cloud,
+            self::ElevenLabs, self::Jina, self::VoyageAI,
+            self::LaravelCloud, self::OpenResponses => PrivacyLevel::Cloud,
         };
     }
 
@@ -133,6 +138,10 @@ enum AiDriver: string
             // (often reasoning builds like qwen): assume reasoning is on so
             // token budgets are sized generously instead of truncating.
             self::OpenAICompatible => ['reasoning' => true, 'tool_call_format' => 'native'],
+            // Both SDK 1.5 gateway drivers proxy arbitrary deployments: start
+            // without reasoning assumptions and let admin overrides size the
+            // token budgets for the models actually served.
+            self::LaravelCloud, self::OpenResponses => ['reasoning' => false, 'tool_call_format' => 'native'],
             default => ['reasoning' => false, 'tool_call_format' => 'native'],
         };
     }
