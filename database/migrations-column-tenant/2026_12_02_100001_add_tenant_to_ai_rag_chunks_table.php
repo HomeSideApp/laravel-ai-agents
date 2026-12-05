@@ -28,7 +28,11 @@ return new class extends Migration
             // user_id alone is replaced; unconstrained (system-level) rows
             // keep user_id NULL in both shapes.
             $table->dropUnique('ai_rag_chunks_collection_user_id_document_key_chunk_index_unique');
-            $table->unique([$foreignKey, 'collection', 'document_key', 'chunk_index']);
+            // MySQL caps identifiers at 64 characters: the auto-generated name
+            // from the column list exceeds that for long tenant foreign keys
+            // (e.g. household_id). Name it explicitly, like the other tenant
+            // migrations do.
+            $table->unique([$foreignKey, 'collection', 'document_key', 'chunk_index'], 'ai_rag_chunks_tenant_cdk_chunk_unique');
             $table->index([$foreignKey, 'collection']);
         });
     }
@@ -43,7 +47,9 @@ return new class extends Migration
         Schema::table('ai_rag_chunks', function (Blueprint $table) use ($foreignKey): void {
             $table->dropForeign([$foreignKey]);
             $table->dropIndex([$foreignKey, 'collection']);
-            $table->dropUnique([$foreignKey, 'collection', 'document_key', 'chunk_index']);
+            // Mirrors the explicit name assigned in up() so down() works on
+            // MySQL regardless of identifier length.
+            $table->dropUnique('ai_rag_chunks_tenant_cdk_chunk_unique');
             $table->dropColumn($foreignKey);
 
             $table->unique(['collection', 'user_id', 'document_key', 'chunk_index']);
