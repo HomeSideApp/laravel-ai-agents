@@ -15,6 +15,10 @@
             "name": "HomeSide"
         }
     ],
+    "support": {
+        "issues": "https://github.com/HomeSideApp/laravel-ai-agents/issues",
+        "source": "https://github.com/HomeSideApp/laravel-ai-agents"
+    },
     "require": {
         "php": "^8.2",
         "laravel/framework": "^13.0",
@@ -45,7 +49,10 @@
             "Composer\\Config::disableProcessTimeout",
             "@php vendor/bin/phpstan analyse -c phpstan.neon --no-progress --memory-limit=512M"
         ],
-        "test": "phpunit"
+        "test": [
+            "Composer\\Config::disableProcessTimeout",
+            "phpunit"
+        ]
     },
     "extra": {
         "laravel": {

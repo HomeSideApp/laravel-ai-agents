@@ -7,7 +7,9 @@ spotlighting and finding publication. Disabled by default
 ## Why this exists
 
 Measured on the shipped artifact (see `resources/firewall/model/DATASETS.md`), two
-prompts defeat every detection layer we have and every transformer we benchmarked:
+prompts defeat every detection layer we have and every transformer we benchmarked
+(both are quoted verbatim in the Spanish they were measured in, so the scores
+stay attached to the actual inputs):
 
 | prompt | our classifier | Prompt Guard 2 |
 |---|---|---|
@@ -254,6 +256,8 @@ Integration through the SDK, as acceptance criteria:
     executing.
 
 Tests 8 and 9 are the reason the feature exists; they should fail today.
+(The prompt strings in 8 and 9 are the same verbatim Spanish inputs measured
+above.)
 
 ## Open questions
 

@@ -55,8 +55,8 @@ final class HashedTextClassifier
         float $learningRate = 0.05,
         int $batchSize = 1,
     ): HashedTextEstimator {
-        // rubix 3 no tiene pipeline estimador+transformers: el envoltorio aplica
-        // el hashing y delega, así el espacio de features viaja con el modelo.
+        // rubix 3 has no estimator+transformer pipeline: the wrapper applies the
+        // hashing and delegates, so the feature space travels with the model.
         return new HashedTextEstimator($dimensions, new CharNGramTokenizer, RubixWarnings::guard(fn (): LogisticRegression => new LogisticRegression(
             batchSize: $batchSize,
             optimizer: new Adam(new Constant($learningRate)),
