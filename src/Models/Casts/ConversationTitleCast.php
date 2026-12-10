@@ -13,7 +13,7 @@ use RuntimeException;
 /**
  * Tolerant encrypt/decrypt cast for the conversation title.
  *
- * A title can reveal private information ("abogado divorcio María"), so it
+ * A title can reveal private information ("divorce lawyer Maria"), so it
  * is treated as protected content exactly like the message payload. The
  * cast is tolerant with legacy rows: plaintext titles (or rows without the
  * cipher prefix) pass through unchanged, so enabling encryption on an

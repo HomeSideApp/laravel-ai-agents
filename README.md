@@ -8,6 +8,16 @@ The package is domain-agnostic: every consuming application registers its own
 Agents, Tools, Modules and Context Providers through the published
 configuration.
 
+**Who it is for:** Laravel teams that ship an AI feature on top of
+`laravel/ai` and need one place that owns the parts every application
+otherwise rewrites: registering agents per module, resolving which
+provider/model answers each run, composing the layered system prompt,
+recording every execution and its cost, and keeping user content private
+(retention ceilings, per-user encryption, tenant isolation). Teams that only
+want to call one model once do not need it; teams with more than one agent,
+provider or tenant — and product requirements around privacy, spend or
+quality regressions — get those invariants enforced instead of remembered.
+
 ## Requirements
 
 - PHP `^8.2`
@@ -65,23 +75,141 @@ make shell      # shell inside the container
 Equivalent raw command: `docker compose run --rm qa <command>` from this
 directory.
 
+### Running the checks
+
+Without Docker (PHP 8.2+ and the dev dependencies installed), the same checks
+run through the Composer scripts declared in `composer.json`:
+
+```bash
+composer install
+composer lint          # pint, fixes style in src/ config/ database/ tests/
+vendor/bin/pint --test # style check only (no files modified)
+composer analyse       # PHPStan at the level in phpstan.neon
+composer test          # PHPUnit
+```
+
+`composer test` runs the full suite against SQLite (in-memory); the
+pgvector/MariaDB/workflow conformance tests skip cleanly unless their
+`AI_RAG_TEST_PG_DSN`, `AI_RAG_TEST_MARIADB_DSN` and `AI_WORKFLOW_TEST_PG_DSN`
+environment variables are set.
+
 ### Host configuration
 
-`config/ai-agents.php` exposes:
+The package is configured only through `config/ai-agents.php` (publish it with
+`php artisan vendor:publish --tag=ai-agents-config`). Every top-level key is
+part of the public surface; most keys read an `AI_AGENTS_*` environment
+variable, documented in the file's own comments.
 
 | Key | Description |
 |---|---|
 | `user_model` | Class-string of the host's user model (used by relationships). |
 | `users_table` | Users table name used by the package migrations. |
 | `fallback_module` | Module identifier used when an agent's module has no dedicated provider. |
-| `tenant` | Optional tenant support block — see [Optional tenant support](#optional-tenant-support). |
+| `auto_sync` | Sync registered agents into `ai_agents` on every boot (idempotent). |
 | `agents` | Array of `DomainAgent` class-strings to register. |
 | `modules` | Array of `ModuleAiProvider` class-strings to register. |
 | `context_providers` | Array of `ContextProvider` class-strings to register. |
+| `skills` | Agent Skills discovery, providers and firewall inspection — see [Agent Skills](#agent-skills). |
+| `tenant` | Tenant isolation block (`isolation`, `enabled`, `runner`, `resolver`, model/table/FK) — see [Multi-tenancy](#multi-tenancy-none--column--database). |
+| `migrations` | `load_scoped` / `load_catalog` toggles for the package migrations. |
+| `catalog` | Catalog connection and logo disk (models.dev reference data). |
+| `logging` | Run content retention per privacy level and the redaction digest length — see [Run content retention](#run-content-retention). |
+| `privacy` | Per-user encryption and support-grant limits — see [Content privacy](#content-privacy-per-user-encryption--support-grants). |
 | `proposals` | Human-in-the-loop action proposal lifecycle — see [Action proposals](#action-proposals-human-in-the-loop). |
-| `conversations` | Persistent chat memory for conversational agents — see [Conversation memory](#conversation-memory). |
-| `embeddings` | Generic embeddings infra (cache, timeout, batch size) — see [Per-capability model defaults & embeddings](#per-capability-model-defaults--embeddings). |
+| `endpoint_policy` | SSRF mode (`saas` / `self-hosted`) for provider base URLs. |
+| `firewall` | Prompt firewall layers, weights, thresholds and tools policy — see [Prompt firewall](#prompt-firewall-3-layers). |
 | `injection_patterns` | Regex list used by `PromptCompositor` guardrails; extend or replace per host. |
+| `models_dev` | models.dev sync endpoint, logo storage and schedule — see [models.dev reference catalog](#modelsdev-reference-catalog). |
+| `usage` | `retention_days` and the consolidation schedule — see [Consolidation](#consolidation-retention). |
+| `embeddings` | Generic embeddings infra (cache, timeout, batch size) — see [Per-capability model defaults & embeddings](#per-capability-model-defaults--embeddings). |
+| `conversations` | Persistent chat memory for conversational agents — see [Conversation memory](#conversation-memory). |
+| `rag` | Vector stores, chunking and retrieval defaults — see [RAG](#retrieval-augmented-generation-rag). |
+| `evals` | `min_pass_rate` floor used by `ai-agents:evals:run` — see [Evals](#evals-quality-regression). |
+| `workflow` | Workflow queue and the opt-in scheduled-resume loop — see [Workflows](#workflows-durable-multi-step-runs). |
+
+## Public surface
+
+The package's public API is small and explicit. There are **no facades**:
+every service is bound in `AiServiceProvider` (almost all as container
+singletons), so the host resolves it with `app(Service::class)` or constructor
+injection, and can rebind the contract when it needs a custom implementation.
+
+### Services
+
+| Class | Responsibility |
+|---|---|
+| [`AiAgentManager`](src/AiAgentManager.php) | Runs one agent end to end: registry → configuration → provider resolution → prompt composition → execution → run recording. |
+| [`AgentRegistry`](src/AgentRegistry.php) | Holds the `DomainAgent` class-strings registered from config. |
+| [`PromptCompositor`](src/Prompting/PromptCompositor.php) | Builds the layered system prompt and enforces its guardrails. |
+| [`ProviderResolver`](src/Providers/ProviderResolver.php) / `ProviderModelResolver` | Pick the provider (user → tenant → system) and the model for a capability. |
+| [`ExecutionRecorder`](src/Execution/ExecutionRecorder.php) | Writes `ai_runs`, `ai_execution_attempts` and `ai_tool_calls`. |
+| [`CostEstimator`](src/Execution/CostEstimator.php) | Snapshots and aggregates estimated USD spend. |
+| [`AgentSynchronizer`](src/Synchronizer/AgentSynchronizer.php) | Creates/verifies `ai_agents` rows from the registered classes. |
+| [`EmbeddingManager`](src/Embeddings/EmbeddingManager.php) | Embeds text through the resolved embedding profile and privacy gates. |
+| [`ConversationManager`](src/Conversations/ConversationManager.php) | Authorises and drives conversation memory. |
+| [`ContentSharing`](src/Privacy/ContentSharing.php) / `UserContentKeyManager` | Support grants and per-user key lifecycle (crypto-shredding). |
+| [`ProposalDecisions`](src/Proposals/ProposalDecisions.php) | Decide (accept/reject) an action proposal atomically. |
+| [`CatalogQuery`](src/ModelsDev/CatalogQuery.php) / `CatalogPrefill` | Read the models.dev catalog and prefill provider forms. |
+| [`AiProviderTester`](src/Providers/AiProviderTester.php) | Probe a stored or unsaved provider configuration. |
+| [`RagRetriever`](src/Rag/RagRetriever.php) / `RagIngestor` | Ingest and retrieve RAG chunks. |
+| [`WorkflowEngine`](src/Workflow/WorkflowEngine.php) | Start, resume and drive durable workflow runs. |
+| [`AiExecutionContextData`](src/Execution/AiExecutionContextData.php) / `AiExecutionResultData` | Input and output DTOs of `AiAgentManager::run()`. |
+
+Contracts the host implements live in `HomeSide\AiAgents\Contracts`
+(`DomainAgent`, `AgentMetadata`, `ModuleAiProvider`, `ProposalHandler`,
+`AuthorizesProposalDecisions`, `ResolvesTenant`, `RunsForEachTenant`,
+`ProvidesSkills`, `InspectsPrompt`, `ProvidesSanitisationPatterns`) plus the
+context provider contract `HomeSide\AiAgents\Context\ContextProvider`.
+
+### Artisan commands
+
+| Command | Purpose |
+|---|---|
+| `ai-agents:sync-agents` | Synchronise registered agents into `ai_agents` (per tenant in database mode). |
+| `ai-agents:skills:sync` | List the registered skills after discovery and firewall inspection. |
+| `ai-agents:models-dev:sync` | Sync the models.dev catalog (providers, models, pricing, logos). |
+| `ai-agents:usage:consolidate` | Roll finished runs into `ai_usage_daily` and prune them. |
+| `ai-agents:conversations:prune` | Delete conversations outside the retention window. |
+| `ai-agents:proposals:expire` | Mark stale pending proposals as expired. |
+| `ai-agents:evals:run` | Run an evaluation dataset through the execution gates. |
+| `ai-agents:evals:history` | Show persisted eval runs and pass-rate trends. |
+| `ai-agents:firewall:status` | Show firewall configuration and layer status. |
+| `ai-agents:firewall:datasets` | List the available dataset adapters. |
+| `ai-agents:firewall:download` | Download a HuggingFace dataset as JSONL. |
+| `ai-agents:firewall:train` | Train the classifier and write its artifact. |
+| `ai-agents:firewall:evaluate` | Evaluate an artifact against a labelled corpus. |
+| `ai-agents:firewall:inspect` | Inspect a trained classifier artifact. |
+| `ai-agents:workflow:start` | Start a workflow run for a registered definition. |
+| `ai-agents:workflow:resume` | Resume a paused (or crashed) run with a payload. |
+| `ai-agents:workflow:cancel` | Cancel a run (idempotent). |
+| `ai-agents:workflow:show` | Show a run: status, pointer, waits and event log. |
+| `ai-agents:workflow:resume-due` | Dispatch queued resumes whose wake time arrived. |
+| `ai-agents:workflow:expire` | Mark paused runs whose wait TTL expired. |
+
+### Events
+
+| Event | Fired when |
+|---|---|
+| `HomeSide\AiAgents\Events\ActionProposalCreated` | A proposal is created. |
+| `HomeSide\AiAgents\Events\ActionProposalAccepted` | The `pending → accepted` transition succeeds. |
+| `HomeSide\AiAgents\Events\ActionProposalRejected` | The `pending → rejected` transition succeeds. |
+| `HomeSide\AiAgents\Events\ActionProposalExpired` | `expireStale()` marks a proposal expired. |
+| `HomeSide\AiAgents\Events\ActionProposalExecuted` | A handler finished successfully. |
+| `HomeSide\AiAgents\Events\ActionProposalFailed` | Execution failed. |
+
+Each event fires exactly once per transition — see
+[Action proposals → Events](#events-1) for the payloads.
+
+### Publish tags
+
+| Tag | Publishes |
+|---|---|
+| `ai-agents-config` | `config/ai-agents.php`. |
+| `ai-agents-migrations` | Scoped + catalog migrations (legacy all-in-one tag). |
+| `ai-agents-scoped-migrations` | The scoped `ai_*` migrations only. |
+| `ai-agents-catalog-migrations` | The `models_dev_*` catalog migrations only. |
+| `ai-agents-tenant-migrations` | Column-tenant FK migrations (column mode). |
+| `ai-agents-stubs` | Agent, module, tool and action-proposal stubs. |
 
 ## Registering Agents and Modules
 
@@ -1637,6 +1765,37 @@ adds these columns to `ai_action_proposals`:
 | `executed_at` | When execution finished. |
 | `execution_result` | JSON result returned by the handler. |
 | `execution_error` | Error message when execution failed. |
+
+## Versioning
+
+This package follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
+(`MAJOR.MINOR.PATCH`):
+
+- **MAJOR** — incompatible public API changes: removed or renamed classes and
+  contracts, changed method signatures, changed config keys, changed migration
+  columns, changed event payloads.
+- **MINOR** — backwards-compatible additions: new services, commands, config
+  keys, capabilities or drivers.
+- **PATCH** — backwards-compatible fixes only.
+
+**The git tag is the source of truth.** `composer.json` deliberately carries
+no `version` field, so Composer derives the installed version from the tag it
+fetched (or from the branch alias for a dev install) — a version number
+written in the repository would only be able to disagree with it. Tags are
+plain `MAJOR.MINOR.PATCH` (`1.0.0`), with no `v` prefix: the tag name *is* the
+version string, so there is nothing to normalise or strip. Versions are
+annotated tags cut from `master` after `develop` passes lint, PHPStan and the
+test suite.
+
+## Support
+
+- **Issues and bug reports:** <https://github.com/HomeSideApp/laravel-ai-agents/issues>
+- **Source code:** <https://github.com/HomeSideApp/laravel-ai-agents>
+
+When reporting a problem, include the package version (`composer show
+homeside/laravel-ai-agents`), the PHP/Laravel versions, and the smallest
+reproduction you can produce — a failing test in the issue is the fastest
+path to a fix.
 
 ## Notes
 
