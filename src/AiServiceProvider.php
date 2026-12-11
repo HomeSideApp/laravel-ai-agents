@@ -12,6 +12,7 @@ use HomeSide\AiAgents\Console\Commands\FirewallDownloadCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallEvaluateCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallStatusCommand;
 use HomeSide\AiAgents\Console\Commands\FirewallTrainCommand;
+use HomeSide\AiAgents\Console\Commands\GcWorkflowBranchStatesCommand;
 use HomeSide\AiAgents\Console\Commands\ModelsDevSyncCommand;
 use HomeSide\AiAgents\Console\Commands\PruneConversationsCommand;
 use HomeSide\AiAgents\Console\Commands\ResumeDueWorkflowsCommand;
@@ -363,6 +364,7 @@ final class AiServiceProvider extends ServiceProvider
             ResumeDueWorkflowsCommand::class,
             EvalsHistoryCommand::class,
             ExpireWorkflowsCommand::class,
+            GcWorkflowBranchStatesCommand::class,
         ]);
     }
 
