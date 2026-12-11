@@ -715,6 +715,16 @@ return [
         // Opt-in scheduler loop dispatching queued resumes for scheduled
         // waits (WaitFor wakeAt) every minute with overlap protection.
         'schedule_enabled' => env('AI_AGENTS_WORKFLOW_SCHEDULE_ENABLED', false),
+
+        // Externalized branch states: branch states at or above
+        // threshold_bytes offload to a BranchStateStore at commit time
+        // (driver: database | none | class-string). The engine encrypts
+        // and hashes; the store is transport. Cleanup runs at completion
+        // and via ai-agents:workflow:gc-branches for orphans.
+        'branch_state' => [
+            'driver' => env('AI_AGENTS_WORKFLOW_BRANCH_STATE_DRIVER', 'database'),
+            'threshold_bytes' => (int) env('AI_AGENTS_WORKFLOW_BRANCH_STATE_THRESHOLD', 65536),
+        ],
     ],
 
     /*

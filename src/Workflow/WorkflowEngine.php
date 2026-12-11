@@ -14,6 +14,7 @@ use HomeSide\AiAgents\Workflow\Contracts\WorkflowDefinition;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowNode;
 use HomeSide\AiAgents\Workflow\Contracts\WorkflowPlannedDefinition;
 use HomeSide\AiAgents\Workflow\Envelope\WorkflowEnvelope;
+use HomeSide\AiAgents\Workflow\StateStore\BranchStateStore;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -34,6 +35,7 @@ final class WorkflowEngine
         private readonly DefinitionValidator $validator,
         private readonly WorkflowStatePolicy $statePolicy,
         private readonly ?AiAgentManager $agents = null,
+        private readonly ?BranchStateStore $branchStore = null,
     ) {}
 
     /**
@@ -354,6 +356,18 @@ final class WorkflowEngine
                     $envelope->stepIndex + 1,
                     $envelope->wait,
                     $nodeKey,
+                    // State-carrying fields ride along: dropping any of them
+                    // silently corrupts the run (external branch references
+                    // were lost here, orphaning offloaded states).
+                    $envelope->branches,
+                    $envelope->branchPointers,
+                    $envelope->branchTargets,
+                    $envelope->branchMergeInto,
+                    $envelope->branchNamespaced,
+                    $envelope->forkPauseNode,
+                    $envelope->forkPauseBranch,
+                    $envelope->forkPauseWait,
+                    $envelope->branchExternal,
                 );
 
                 $this->commitEnvelope($run, $envelope, 'step_completed', null);
@@ -367,6 +381,8 @@ final class WorkflowEngine
 
             $this->logEvent($run->refresh(), 'completed', $run->node_key, 'All plan steps completed.');
         });
+
+        $this->cleanupBranchStates($run);
 
         return $run->refresh();
     }
@@ -450,6 +466,153 @@ final class WorkflowEngine
     }
 
     /**
+     * The branch-state size threshold: branch states at or above this
+     * byte size offload to the store (when one is configured). A null
+     * store disables externalization entirely.
+     */
+    private function branchThresholdBytes(): int
+    {
+        if ($this->branchStore === null) {
+            return 0; // Externalization disabled.
+        }
+
+        return max(0, (int) config('ai-agents.workflow.branch_state.threshold_bytes', 65536));
+    }
+
+    /**
+     * Externalize oversized branch states: the OFFLOADED branch drops its
+     * inline payload (the envelope shrinks) and carries a reference. The
+     * stored text is the content-mode SEALED serialization of the branch
+     * state (privacy applies before the store sees anything); the
+     * reference carries the sealed-text hash for integrity verification.
+     *
+     * @param  array<string, array<string, mixed>>  $branchStates
+     * @param  array<string, int>  $pointers
+     * @param  array<string, list<string>>  $targets
+     * @param  list<string>  $mergeInto
+     * @return array{envelope: WorkflowEnvelope, offloaded: list<string>}
+     */
+    private function externalizeIfNeeded(WorkflowEnvelope $envelope, array $branchStates, array $pointers, array $targets, array $mergeInto, bool $namespaced, string $runId, int|string|null $userId, int|string|null $tenantId): array
+    {
+        $threshold = $this->branchThresholdBytes();
+
+        if ($threshold <= 0 || $this->branchStore === null) {
+
+            return ['envelope' => $envelope, 'offloaded' => []];
+        }
+
+        $external = [];
+        $offloaded = [];
+
+        foreach ($branchStates as $branchKey => $state) {
+            $plaintext = (new WorkflowEnvelope($envelope->schema, $state, $envelope->stepIndex))->toJson();
+
+            if (strlen($plaintext) < $threshold) {
+                continue;
+            }
+
+            $sealed = $this->statePolicy->apply(
+                $plaintext,
+                $userId ?? 0,
+                $this->statePolicy->resolveMode(null),
+            ) ?? '';
+
+            $reference = $this->branchStore->put($runId, $branchKey, $sealed);
+
+            $external[$branchKey] = [
+                'reference' => $reference,
+                // Hash of the SEALED text: verifies exactly what the store
+                // holds (the plaintext hash lives inside the sealed JSON).
+                'hash' => hash('sha256', $sealed),
+            ];
+
+            $offloaded[] = $branchKey;
+            unset($branchStates[$branchKey]);
+        }
+
+        if ($offloaded === []) {
+            return ['envelope' => $envelope, 'offloaded' => []];
+        }
+
+        return [
+            'envelope' => $envelope->withBranches($branchStates, $pointers, $targets, $mergeInto, $namespaced)->withExternalizedBranches($external, $offloaded),
+            'offloaded' => $offloaded,
+        ];
+    }
+
+    /**
+     * Materialize offloaded branch states back into the envelope before
+     * branch continuation: fetches each reference (integrity-verified by
+     * the store), re-verifies the sealed-text hash, unseals via the
+     * content-mode policy, and restores the inline branch state.
+     */
+    private function materializeBranches(AiWorkflowRun $run, WorkflowEnvelope $envelope): WorkflowEnvelope
+    {
+        if (($envelope->branchExternal ?? []) === [] || $this->branchStore === null) {
+            return $envelope;
+        }
+
+        $branchStates = (array) ($envelope->branches ?? []);
+
+        foreach ($envelope->branchExternal ?? [] as $branchKey => $external) {
+            $sealed = $this->branchStore->get((string) $external['reference']);
+
+            if (! hash_equals((string) $external['hash'], hash('sha256', $sealed))) {
+                throw new RuntimeException(sprintf(
+                    'Branch state [%s] changed since it was stored (hash mismatch); refusing to continue.',
+                    $branchKey,
+                ));
+            }
+
+            $plaintext = $this->statePolicy->reveal($sealed, $run->user_id ?? 0);
+
+            if ($plaintext === '') {
+                throw new RuntimeException(sprintf('Branch state [%s] is unreadable (shredded or foreign user).', $branchKey));
+            }
+
+            $branchStates[$branchKey] = WorkflowEnvelope::fromJson($plaintext)->state;
+        }
+
+        return new WorkflowEnvelope(
+            $envelope->schema,
+            $envelope->state,
+            $envelope->stepIndex,
+            $envelope->wait,
+            $envelope->nodeKey,
+            $branchStates,
+            $envelope->branchPointers,
+            $envelope->branchTargets,
+            $envelope->branchMergeInto,
+            $envelope->branchNamespaced,
+            $envelope->forkPauseNode,
+            $envelope->forkPauseBranch,
+            $envelope->forkPauseWait,
+            $envelope->branchExternal,
+        );
+    }
+
+    /**
+     * Completion cleanup: delete every offloaded branch state of a
+     * terminal run (its evidence lives in the joined state / event log).
+     */
+    private function cleanupBranchStates(AiWorkflowRun $run): void
+    {
+        if ($this->branchStore === null) {
+            return;
+        }
+
+        try {
+            $envelope = $this->envelopeOf($run);
+        } catch (Throwable) {
+            return; // Unreadable state: leave orphans for the GC command.
+        }
+
+        foreach ($envelope->branchExternal ?? [] as $branchKey => $external) {
+            $this->branchStore->delete((string) $external['reference']);
+        }
+    }
+
+    /**
      * Round-robin parallel branches with atomic per-step checkpoints:
      * branch states live in the envelope metadata (branches key), so the
      * single run row stays the only source of truth and the crash
@@ -463,6 +626,7 @@ final class WorkflowEngine
      */
     private function runBranches(AiWorkflowRun $run, WorkflowEnvelope $envelope, Branch $branch, array $nodes, array $plan): WorkflowEnvelope
     {
+
         // Validate branch targets exist and fingerprint covers them.
         foreach ($branch->branches as $branchKey => $targets) {
             foreach ($targets as $target) {
@@ -587,14 +751,18 @@ final class WorkflowEngine
                 }
 
                 // Commit the combined envelope atomically after each step.
-                $combined = new WorkflowEnvelope(
+                // Externalization runs BEFORE the commit: oversized branch
+                // states leave the envelope (shrinking it) inside the same
+                // transaction, so the checkpoint never carries a huge row.
+                $committed = (new WorkflowEnvelope(
                     $envelope->schema,
                     $envelope->state,
                     $envelope->stepIndex,
                     null,
                     $envelope->nodeKey,
-                );
-                $combined = $combined->withBranches($branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced);
+                ))->withBranches($branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced);
+                $externalized = $this->externalizeIfNeeded($committed, $branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced, $run->id, $run->user_id, $run->tenant_id);
+                $combined = $externalized['envelope'];
                 $this->commitEnvelope($run, $combined, 'step_completed', sprintf('Branch [%s] step [%s].', $branchKey, $nodeKey));
             }
 
@@ -603,8 +771,11 @@ final class WorkflowEngine
             }
         }
 
-        // Join: fold branch states into the main state.
-        $joined = $envelope->state;
+        // Join: fold branch states into the main state. The base is the
+        // LATEST committed envelope ($combined carries the accumulated
+        // externalizations), not the pre-fork envelope.
+        $latest = $combined ?? $envelope;
+        $joined = $latest->state;
 
         foreach ($branch->branches as $branchKey => $targets) {
             foreach ($branch->mergeInto as $mergeKey) {
@@ -615,13 +786,27 @@ final class WorkflowEngine
 
         $joined['joined.branches'] = array_keys($branch->branches);
 
-        return new WorkflowEnvelope(
-            $envelope->schema,
+        // The join clears inline branch states but PRESERVES the external
+        // references: completion cleanup needs them to delete the stored
+        // payloads (the GC command covers whatever survives here).
+        $joinedEnvelope = new WorkflowEnvelope(
+            $latest->schema,
             $joined,
-            $envelope->stepIndex + 1,
+            $latest->stepIndex + 1,
             null,
-            $envelope->nodeKey,
+            $latest->nodeKey,
+            [],
+            null,
+            $latest->branchTargets,
+            $latest->branchMergeInto,
+            $latest->branchNamespaced,
+            $latest->forkPauseNode,
+            $latest->forkPauseBranch,
+            $latest->forkPauseWait,
+            $latest->branchExternal,
         );
+
+        return $joinedEnvelope;
     }
 
     /**
@@ -636,6 +821,9 @@ final class WorkflowEngine
      */
     private function driveBranchesFromEnvelope(AiWorkflowRun $run, array $nodes, array $plan, WorkflowEnvelope $envelope): AiWorkflowRun
     {
+        // Offloaded branch states materialize here: branch continuation
+        // always sees plain inline states, whatever the envelope stored.
+        $envelope = $this->materializeBranches($run, $envelope);
 
         $branch = new Branch(
             branches: (array) ($envelope->branchTargets ?? []),
@@ -731,9 +919,11 @@ final class WorkflowEngine
                     $advanced = true;
                 }
 
-                $combined = (new WorkflowEnvelope(
+                $committed = (new WorkflowEnvelope(
                     $envelope->schema, $envelope->state, $envelope->stepIndex, null, $envelope->nodeKey,
                 ))->withBranches($branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced);
+                $externalized = $this->externalizeIfNeeded($committed, $branchStates, $pointers, $branch->branches, $branch->mergeInto, $branch->namespaced, $run->id, $run->user_id, $run->tenant_id);
+                $combined = $externalized['envelope'];
                 $this->commitEnvelope($run, $combined, 'step_completed', sprintf('Branch [%s] step [%s] (resume).', $branchKey, $nodeKey));
             }
 
@@ -754,12 +944,23 @@ final class WorkflowEngine
 
         $joined['joined.branches'] = array_keys($branch->branches);
 
+        // Preserve external references through the join (completion cleanup
+        // needs them; the GC command covers what survives here).
         $joinedEnvelope = new WorkflowEnvelope(
             $envelope->schema,
             $joined,
             $envelope->stepIndex + 1,
             null,
             $envelope->nodeKey,
+            [],
+            null,
+            $envelope->branchTargets,
+            $envelope->branchMergeInto,
+            $envelope->branchNamespaced,
+            $envelope->forkPauseNode,
+            $envelope->forkPauseBranch,
+            $envelope->forkPauseWait,
+            $envelope->branchExternal,
         );
 
         $this->commitEnvelope($run, $joinedEnvelope, 'step_completed', 'Branch family joined (resume).');

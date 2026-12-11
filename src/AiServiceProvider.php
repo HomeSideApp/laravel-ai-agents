@@ -80,6 +80,8 @@ use HomeSide\AiAgents\Tenancy\GenericTenantResolver;
 use HomeSide\AiAgents\Tenancy\NullTenantResolver;
 use HomeSide\AiAgents\Tenancy\SingleContextRunner;
 use HomeSide\AiAgents\Tenancy\StanclTenantRunner;
+use HomeSide\AiAgents\Workflow\StateStore\BranchStateStore;
+use HomeSide\AiAgents\Workflow\StateStore\DatabaseStateStore;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
@@ -429,6 +431,7 @@ final class AiServiceProvider extends ServiceProvider
         $this->autoSyncAgents();
         $this->registerProposalHandlers();
 
+        $this->bindBranchStateStore();
         $this->scheduleModelsDevSync();
         $this->scheduleUsageConsolidation();
         $this->scheduleProposalsExpiry();
@@ -565,6 +568,29 @@ final class AiServiceProvider extends ServiceProvider
                 ->onOneServer()
                 ->runInBackground();
         });
+    }
+
+    /**
+     * Bind the branch state store (externalized oversized branch states):
+     * the database driver by default; hosts may swap the implementation
+     * via config (class-string). Null driver disables externalization.
+     */
+    private function bindBranchStateStore(): void
+    {
+        $driver = config('ai-agents.workflow.branch_state.driver');
+
+        if ($driver === null || $driver === 'none') {
+            return; // Externalization disabled.
+        }
+
+        $implementation = $driver === 'database'
+            ? DatabaseStateStore::class
+            : (string) $driver;
+
+        $this->app->singleton(
+            BranchStateStore::class,
+            $implementation,
+        );
     }
 
     /**
