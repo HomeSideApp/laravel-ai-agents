@@ -41,6 +41,8 @@ final readonly class WorkflowEnvelope
         public ?string $forkPauseBranch = null,
         /** @var array{resume_key: string, prompt: string, options: array<string, mixed>, wake_at: ?string, wake_payload: mixed, ttl_seconds: ?int}|null Wait descriptor for the paused branch. */
         public ?array $forkPauseWait = null,
+        /** @var array<string, array{reference: string, hash: string}>|null Branch states offloaded to a BranchStateStore (opaque reference + plaintext hash). */
+        public ?array $branchExternal = null,
     ) {}
 
     /**
@@ -82,6 +84,41 @@ final readonly class WorkflowEnvelope
             $nodeKey,
             $branchKey,
             $wait,
+            $this->branchExternal,
+        );
+    }
+
+    /**
+     * The same envelope with branch states offloaded: the listed branches
+     * drop their inline state and carry store references instead.
+     *
+     * @param  array<string, array{reference: string, hash: string}>  $external
+     * @param  list<string>  $offloadedBranchKeys
+     */
+    public function withExternalizedBranches(array $external, array $offloadedBranchKeys): self
+    {
+        $branches = $this->branches ?? [];
+        $merged = array_merge($this->branchExternal ?? [], $external);
+
+        foreach ($offloadedBranchKeys as $branchKey) {
+            unset($branches[$branchKey]);
+        }
+
+        return new self(
+            $this->schema,
+            $this->state,
+            $this->stepIndex,
+            $this->wait,
+            $this->nodeKey,
+            $branches,
+            $this->branchPointers,
+            $this->branchTargets,
+            $this->branchMergeInto,
+            $this->branchNamespaced,
+            $this->forkPauseNode,
+            $this->forkPauseBranch,
+            $this->forkPauseWait,
+            $merged,
         );
     }
 
@@ -125,6 +162,7 @@ final readonly class WorkflowEnvelope
             'fork_pause_node' => $this->forkPauseNode,
             'fork_pause_branch' => $this->forkPauseBranch,
             'fork_pause_wait' => $this->forkPauseWait,
+            'branch_external' => $this->branchExternal,
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }
 
@@ -169,6 +207,17 @@ final readonly class WorkflowEnvelope
                     'wake_payload' => $decoded['fork_pause_wait']['wake_payload'] ?? null,
                     'ttl_seconds' => isset($decoded['fork_pause_wait']['ttl_seconds']) ? (int) $decoded['fork_pause_wait']['ttl_seconds'] : null,
                 ]
+                : null,
+            branchExternal: isset($decoded['branch_external']) && is_array($decoded['branch_external'])
+                ? array_filter(
+                    array_map(
+                        static fn ($entry): ?array => isset($entry['reference'], $entry['hash']) && is_array($entry)
+                            ? ['reference' => (string) $entry['reference'], 'hash' => (string) $entry['hash']]
+                            : null,
+                        $decoded['branch_external'],
+                    ),
+                    static fn ($entry): bool => $entry !== null,
+                )
                 : null,
         );
     }
