@@ -23,7 +23,7 @@ class GcWorkflowBranchStatesCommand extends Command
      * 2. Long-terminal runs: states of runs in ok/error/cancelled for
      *    older-than days (the engine cleans up at completion; this sweep
      *    catches runs that completed before the feature existed, plus
-     *    evidence-retention discipline for OPS hosts).
+     *    evidence-retention discipline).
      */
     public function handle(): int
     {
