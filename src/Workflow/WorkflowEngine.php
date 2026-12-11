@@ -64,7 +64,7 @@ final class WorkflowEngine
             'node_key' => $plan[0],
             'step_index' => 0,
             'state' => $this->statePolicy->apply(
-                new WorkflowEnvelope(WorkflowEnvelope::SCHEMA, $initialState, 0)->toJson(),
+                (new WorkflowEnvelope(WorkflowEnvelope::SCHEMA, $initialState, 0))->toJson(),
                 $userId ?? 0,
                 $this->statePolicy->resolveMode(null),
             ),

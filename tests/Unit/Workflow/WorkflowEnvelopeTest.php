@@ -15,12 +15,12 @@ final class WorkflowEnvelopeTest extends TestCase
 {
     private function envelope(array $state = ['text' => 'hola'], string $node = 'extract'): WorkflowEnvelope
     {
-        return new WorkflowEnvelope(
+        return (new WorkflowEnvelope(
             schema: 1,
             state: $state,
             stepIndex: 1,
             wait: null,
-        )->withStepIndex($node, 1);
+        ))->withStepIndex($node, 1);
     }
 
     public function test_round_trip_preserves_state_and_pointer(): void
