@@ -20,7 +20,7 @@ quality regressions — get those invariants enforced instead of remembered.
 
 ## Requirements
 
-- PHP `^8.2`
+- PHP `^8.3`
 - Laravel `^13.0`
 - `laravel/ai: ^1.1`
 
@@ -77,7 +77,7 @@ directory.
 
 ### Running the checks
 
-Without Docker (PHP 8.2+ and the dev dependencies installed), the same checks
+Without Docker (PHP 8.3+ and the dev dependencies installed), the same checks
 run through the Composer scripts declared in `composer.json`:
 
 ```bash

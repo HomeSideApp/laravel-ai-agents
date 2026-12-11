@@ -20,7 +20,7 @@
         "source": "https://github.com/HomeSideApp/laravel-ai-agents"
     },
     "require": {
-        "php": "^8.2",
+        "php": "^8.3",
         "laravel/framework": "^13.0",
         "laravel/ai": "^1.5",
         "rubix/ml": "^3.3"
