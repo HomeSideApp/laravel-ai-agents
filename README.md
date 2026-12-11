@@ -1206,6 +1206,13 @@ php artisan ai-agents:workflow:resume {run} --payload=input=dato
 php artisan ai-agents:workflow:show {run}   # status + full event log
 ```
 
+**Oversized branch states** (OPS-scale payloads): branch states over
+`ai-agents.workflow.branch_state.threshold_bytes` (default 64KB) offload
+to a store at commit time — the envelope shrinks to a reference + hash,
+continuation materializes with integrity verification, completion cleans
+up, and `ai-agents:workflow:gc-branches` sweeps orphans. Everything
+stays encrypted under the owner's DEK; tampering fails loudly.
+
 **Parallel branches**: a `Branch` outcome fans out node lists into
 round-robin sub-branches with atomic per-step checkpoints, joining into the
 main state when all branches finish (`WorkflowPlannedDefinition::plan()`

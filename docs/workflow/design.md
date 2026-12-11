@@ -128,6 +128,23 @@ unresumable-by-design and marked as such).
   (day one: 1 — sequential), checkpoint retention days, scheduled-resume
   toggle.
 
+## Day five additions
+
+- **Branch state externalization** (for OPS-scale payloads): branch
+  states at or above `ai-agents.workflow.branch_state.threshold_bytes`
+  offload to a `BranchStateStore` at commit time — the envelope shrinks
+  to a reference + sealed-text hash, privacy applies BEFORE the store
+  sees anything (DEK ciphertext), continuation materializes with
+  integrity verification (hash mismatch fails loudly — tamper-evident
+  for forensics), the join preserves references, completion cleanup
+  deletes the payloads, and `ai-agents:workflow:gc-branches` sweeps
+  orphans + long-terminal states (`--older-than`, `--dry-run`).
+  Drivers: `database` (default) | `none` | class-string. The invariant
+  learned on the way: EVERY envelope reconstruction in the engine must
+  carry the state-carrying fields explicitly (branches, pointers,
+  targets, merge, fork pause, external refs) — dropping one orphans
+  stored payloads.
+
 ## Strictness rules
 
 - **Definitions are versioned by content hash**; `resume()` on a mismatched
