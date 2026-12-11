@@ -130,7 +130,7 @@ unresumable-by-design and marked as such).
 
 ## Day five additions
 
-- **Branch state externalization** (for OPS-scale payloads): branch
+- **Branch state externalization** (large tool-output payloads): branch
   states at or above `ai-agents.workflow.branch_state.threshold_bytes`
   offload to a `BranchStateStore` at commit time — the envelope shrinks
   to a reference + sealed-text hash, privacy applies BEFORE the store

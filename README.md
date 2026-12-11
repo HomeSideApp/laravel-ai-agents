@@ -1206,7 +1206,7 @@ php artisan ai-agents:workflow:resume {run} --payload=input=dato
 php artisan ai-agents:workflow:show {run}   # status + full event log
 ```
 
-**Oversized branch states** (OPS-scale payloads): branch states over
+**Oversized branch states**: branch states over
 `ai-agents.workflow.branch_state.threshold_bytes` (default 64KB) offload
 to a store at commit time — the envelope shrinks to a reference + hash,
 continuation materializes with integrity verification, completion cleans
