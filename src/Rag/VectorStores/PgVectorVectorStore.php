@@ -166,7 +166,7 @@ final class PgVectorVectorStore implements VectorStore
             ->limit($limit)
             ->get();
 
-        return $rows->map(fn ($row) => new RagChunk(
+        return array_values($rows->map(fn ($row) => new RagChunk(
             documentKey: (string) $row->document_key,
             index: (int) $row->chunk_index,
             text: (string) $row->text,
@@ -174,7 +174,7 @@ final class PgVectorVectorStore implements VectorStore
             vector: null,
             profileFingerprint: (string) $row->profile_fingerprint,
             id: (string) $row->id,
-        ))->all();
+        ))->all());
     }
 
     /**
