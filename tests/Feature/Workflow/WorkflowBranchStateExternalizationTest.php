@@ -150,7 +150,7 @@ final class WorkflowBranchStateExternalizationTest extends TestCase
 
     private function bigPayload(): array
     {
-        return ['payload' => str_repeat('log-line-', 100)]; // ~1.3KB
+        return ['payload' => str_repeat('log-line-', 130)]; // ~1.3KB
     }
 
     private function bindResolver(WorkflowDefinition $definition): void
