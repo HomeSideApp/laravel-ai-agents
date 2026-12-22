@@ -37,7 +37,12 @@ final class ImageExecutor
         ?AiRun $existingRun = null,
         ?PrivacyLevel $requiredPrivacyLevel = null,
     ): mixed {
-        $provider = $this->providers->resolve('image_generation', $context->userId, $context->tenantId);
+        $provider = $this->providers->resolve(
+            'image_generation',
+            $context->userId,
+            $context->tenantId,
+            $context->useTenantConfiguration,
+        );
 
         if ($provider === null) {
             throw new RuntimeException('No image generation provider is available.');

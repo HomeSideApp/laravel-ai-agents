@@ -39,4 +39,14 @@ class AiGlobalSettingFactory extends Factory
     {
         return $this->state(fn (): array => ['module' => $module]);
     }
+
+    /**
+     * A tenant-owned policy row.
+     */
+    public function forTenant(int|string|null $tenantId): static
+    {
+        $foreignKey = (string) config('ai-agents.tenant.foreign_key', 'household_id');
+
+        return $this->state(fn (): array => [$foreignKey => $tenantId]);
+    }
 }

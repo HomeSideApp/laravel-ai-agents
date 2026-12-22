@@ -151,8 +151,9 @@ class AgentConfigurationResolver
         string $agentKey,
         int|string|null $userId,
         int|string|null $tenantId = null,
+        bool $useTenantConfiguration = true,
     ): ?string {
-        $config = $this->resolveScopeConfig($agentKey, $userId, $tenantId);
+        $config = $this->resolveScopeConfig($agentKey, $userId, $tenantId, $useTenantConfiguration);
 
         return $config?->additional_instructions;
     }
@@ -165,7 +166,12 @@ class AgentConfigurationResolver
         string $agentKey,
         int|string|null $userId,
         int|string|null $tenantId,
+        bool $useTenantConfiguration = true,
     ): ?ModuleAiConfiguration {
+        if (! $useTenantConfiguration) {
+            $tenantId = null;
+        }
+
         $parts = explode('.', $agentKey);
         $module = $parts[0];
         $agentName = $parts[1] ?? $agentKey;
@@ -241,7 +247,12 @@ class AgentConfigurationResolver
         string $agentKey,
         AiExecutionContextData $context,
     ): ?ModuleAiConfiguration {
-        return $this->resolveScopeConfig($agentKey, $context->userId, $context->tenantId);
+        return $this->resolveScopeConfig(
+            $agentKey,
+            $context->userId,
+            $context->tenantId,
+            $context->useTenantConfiguration,
+        );
     }
 
     /**

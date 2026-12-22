@@ -100,10 +100,19 @@ class AiAgentManager
         // 4. Resolve the provider from the user-to-tenant-to-system hierarchy.
         // The chosen provider's fallback_policy governs privacy degradation.
         $provider = $config->providerId !== null
-            ? $this->providerResolver->listAvailable($context->userId, $context->tenantId)
+            ? $this->providerResolver->listAvailable(
+                $context->userId,
+                $context->tenantId,
+                $context->useTenantConfiguration,
+            )
                 ->first(fn ($candidate): bool => $candidate->id === $config->providerId
                     && $candidate->servesModule($module))
-            : $this->providerResolver->resolve($module, $context->userId, $context->tenantId);
+            : $this->providerResolver->resolve(
+                $module,
+                $context->userId,
+                $context->tenantId,
+                $context->useTenantConfiguration,
+            );
 
         if ($provider === null) {
             throw new NoAiProviderException(

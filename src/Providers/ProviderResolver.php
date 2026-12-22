@@ -58,8 +58,11 @@ final class ProviderResolver
         string $module,
         int|string|null $userId = null,
         int|string|null $tenantId = null,
+        bool $useTenantConfiguration = true,
     ): ?AiProvider {
-        $accessibleTenantId = $this->tenantResolver->resolveAccessible($userId, $tenantId);
+        $accessibleTenantId = $useTenantConfiguration
+            ? $this->tenantResolver->resolveAccessible($userId, $tenantId)
+            : null;
 
         // Scope chain in priority order: user → tenant → system.
         $scopes = [];
@@ -131,8 +134,9 @@ final class ProviderResolver
         DynamicProviderRegistrar $registrar,
         int|string|null $userId = null,
         int|string|null $tenantId = null,
+        bool $useTenantConfiguration = true,
     ): ResolvedProviderData {
-        $provider = $this->resolve($module, $userId, $tenantId);
+        $provider = $this->resolve($module, $userId, $tenantId, $useTenantConfiguration);
 
         if ($provider === null) {
             throw new \RuntimeException(
@@ -177,8 +181,9 @@ final class ProviderResolver
         int|string|null $userId = null,
         int|string|null $tenantId = null,
         ?PrivacyLevel $requiredPrivacyLevel = null,
+        bool $useTenantConfiguration = true,
     ): ?AiProvider {
-        $anchor = $this->resolve($module, $userId, $tenantId);
+        $anchor = $this->resolve($module, $userId, $tenantId, $useTenantConfiguration);
 
         if ($anchor === null) {
             return null;
@@ -192,7 +197,7 @@ final class ProviderResolver
         $policy = FallbackPolicy::fromColumn($anchor->fallback_policy);
         $anchorPrivacy = PrivacyLevel::fromColumn($anchor->privacy_level);
 
-        foreach ($this->orderedScopes($module, $userId, $tenantId) as $scope) {
+        foreach ($this->orderedScopes($module, $userId, $tenantId, $useTenantConfiguration) as $scope) {
             $candidate = $this->resolveForScopeAndModule($scope['module'], $scope['userId'], $scope['tenantId']);
 
             if ($candidate === null || $candidate->id === $anchor->id) {
@@ -234,8 +239,9 @@ final class ProviderResolver
         Capability $capability,
         int|string|null $userId = null,
         int|string|null $tenantId = null,
+        bool $useTenantConfiguration = true,
     ): bool {
-        $anchor = $this->resolve($module, $userId, $tenantId);
+        $anchor = $this->resolve($module, $userId, $tenantId, $useTenantConfiguration);
 
         if ($anchor === null) {
             return false;
@@ -247,7 +253,7 @@ final class ProviderResolver
             return true;
         }
 
-        foreach ($this->orderedScopes($module, $userId, $tenantId) as $scope) {
+        foreach ($this->orderedScopes($module, $userId, $tenantId, $useTenantConfiguration) as $scope) {
             $candidate = $this->resolveForScopeAndModule($scope['module'], $scope['userId'], $scope['tenantId']);
 
             if ($candidate === null || $candidate->id === $anchor->id) {
@@ -307,6 +313,7 @@ final class ProviderResolver
         int|string|null $tenantId = null,
         ?string $pinnedModelId = null,
         ?PrivacyLevel $requiredPrivacyLevel = null,
+        bool $useTenantConfiguration = true,
     ): ?AiProvider {
         $provider = AiProvider::query()->find($providerId);
 
@@ -314,7 +321,7 @@ final class ProviderResolver
             return null;
         }
 
-        if (! $this->isAccessible($provider, $userId, $tenantId)) {
+        if (! $this->isAccessible($provider, $userId, $tenantId, $useTenantConfiguration)) {
             return null;
         }
 
@@ -339,7 +346,7 @@ final class ProviderResolver
 
         // Privacy anchor: even a pinned provider must satisfy the fallback
         // policy of the provider the scope chain would normally select.
-        $anchor = $this->resolve($module, $userId, $tenantId);
+        $anchor = $this->resolve($module, $userId, $tenantId, $useTenantConfiguration);
 
         if ($anchor !== null && $anchor->id !== $provider->id) {
             $policy = FallbackPolicy::fromColumn($anchor->fallback_policy);
@@ -368,8 +375,11 @@ final class ProviderResolver
         string $module,
         int|string|null $userId,
         int|string|null $tenantId,
+        bool $useTenantConfiguration = true,
     ): array {
-        $accessibleTenantId = $this->tenantResolver->resolveAccessible($userId, $tenantId);
+        $accessibleTenantId = $useTenantConfiguration
+            ? $this->tenantResolver->resolveAccessible($userId, $tenantId)
+            : null;
         $fallbackModule = (string) config('ai-agents.fallback_module', 'general');
 
         $scopes = [];
@@ -426,8 +436,12 @@ final class ProviderResolver
      * @param  int|string|null  $userId  The caller's user id.
      * @param  int|string|null  $tenantId  The explicit tenant id, if any.
      */
-    private function isAccessible(AiProvider $provider, int|string|null $userId, int|string|null $tenantId): bool
-    {
+    private function isAccessible(
+        AiProvider $provider,
+        int|string|null $userId,
+        int|string|null $tenantId,
+        bool $useTenantConfiguration = true,
+    ): bool {
         // Database isolation makes the tenant column irrelevant (each tenant
         // has its own database) but NOT the user column: within one tenant's
         // database several personal providers coexist, so a foreign user's
@@ -454,7 +468,9 @@ final class ProviderResolver
             return true;
         }
 
-        $accessibleTenantId = $this->tenantResolver->resolveAccessible($userId, $tenantId);
+        $accessibleTenantId = $useTenantConfiguration
+            ? $this->tenantResolver->resolveAccessible($userId, $tenantId)
+            : null;
 
         return $accessibleTenantId !== null
             && is_string($foreignKey)
@@ -470,9 +486,14 @@ final class ProviderResolver
      * @param  int|string|null  $tenantId  The explicit tenant identifier, if any.
      * @return Collection<int, AiProvider> The enabled providers available to the execution context.
      */
-    public function listAvailable(int|string|null $userId = null, int|string|null $tenantId = null): Collection
-    {
-        $accessibleTenantId = $this->tenantResolver->resolveAccessible($userId, $tenantId);
+    public function listAvailable(
+        int|string|null $userId = null,
+        int|string|null $tenantId = null,
+        bool $useTenantConfiguration = true,
+    ): Collection {
+        $accessibleTenantId = $useTenantConfiguration
+            ? $this->tenantResolver->resolveAccessible($userId, $tenantId)
+            : null;
         $foreignKey = $this->tenantForeignKey();
 
         return AiProvider::query()

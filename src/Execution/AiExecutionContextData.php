@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace HomeSide\AiAgents\Execution;
 
+use InvalidArgumentException;
+
 /**
  * Execution context passed to an agent.
  *
@@ -21,6 +23,9 @@ final readonly class AiExecutionContextData
      * @param  list<int|string>  $participantUserIds
      * @param  string|null  $runId  The UUID of the AiRun this context belongs to, if any.
      * @param  array<string, mixed>  $extra  Extra context data.
+     * @param  bool  $useTenantConfiguration  Whether tenant-scoped AI configuration (providers,
+     *                                        configuration rows and extra prompts) applies.
+     *                                        False keeps the tenant id for data scoping only.
      */
     public function __construct(
         public int|string $userId,
@@ -33,6 +38,7 @@ final readonly class AiExecutionContextData
         /** @var array<string, mixed> */
         public array $extra = [],
         public ?string $runId = null,
+        public bool $useTenantConfiguration = true,
     ) {}
 
     /**
@@ -42,6 +48,7 @@ final readonly class AiExecutionContextData
         int|string $userId,
         int|string|null $tenantId = null,
         int|string|null $conversationId = null,
+        bool $useTenantConfiguration = true,
     ): self {
         $request = request();
 
@@ -51,6 +58,46 @@ final readonly class AiExecutionContextData
             conversationId: $conversationId,
             locale: $request->getLocale(),
             timezone: $request->header('X-Timezone', 'UTC'),
+            useTenantConfiguration: $useTenantConfiguration,
+        );
+    }
+
+    /**
+     * Create from an array (snake_case or camelCase keys).
+     *
+     * The useTenantConfiguration flag defaults to true for backwards
+     * compatibility with contexts built before the flag existed.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function fromArray(array $data): self
+    {
+        $userId = $data['userId'] ?? $data['user_id'] ?? null;
+
+        if (! is_int($userId) && ! is_string($userId)) {
+            throw new InvalidArgumentException('An execution context array requires a userId (or user_id).');
+        }
+
+        /** @var list<int|string> $participantUserIds */
+        $participantUserIds = (array) ($data['participantUserIds'] ?? $data['participant_user_ids'] ?? []);
+
+        /** @var array<string, mixed> $extra */
+        $extra = (array) ($data['extra'] ?? []);
+
+        $runId = $data['runId'] ?? $data['run_id'] ?? null;
+        $requestId = $data['requestId'] ?? $data['request_id'] ?? null;
+
+        return new self(
+            userId: $userId,
+            tenantId: $data['tenantId'] ?? $data['tenant_id'] ?? null,
+            conversationId: $data['conversationId'] ?? $data['conversation_id'] ?? null,
+            locale: is_string($data['locale'] ?? null) ? $data['locale'] : 'en-US',
+            timezone: is_string($data['timezone'] ?? null) ? $data['timezone'] : 'UTC',
+            participantUserIds: $participantUserIds,
+            requestId: is_string($requestId) ? $requestId : null,
+            extra: $extra,
+            runId: is_string($runId) ? $runId : null,
+            useTenantConfiguration: (bool) ($data['useTenantConfiguration'] ?? $data['use_tenant_configuration'] ?? true),
         );
     }
 
@@ -74,6 +121,7 @@ final readonly class AiExecutionContextData
             requestId: $this->requestId,
             extra: $this->extra,
             runId: $runId,
+            useTenantConfiguration: $this->useTenantConfiguration,
         );
     }
 
@@ -99,13 +147,33 @@ final readonly class AiExecutionContextData
             requestId: $this->requestId,
             extra: $this->extra,
             runId: $this->runId,
+            useTenantConfiguration: $this->useTenantConfiguration,
+        );
+    }
+
+    /**
+     * Clone with the tenant-configuration flag set.
+     */
+    public function withTenantConfiguration(bool $useTenantConfiguration): self
+    {
+        return new self(
+            userId: $this->userId,
+            tenantId: $this->tenantId,
+            conversationId: $this->conversationId,
+            locale: $this->locale,
+            timezone: $this->timezone,
+            participantUserIds: $this->participantUserIds,
+            requestId: $this->requestId,
+            extra: $this->extra,
+            runId: $this->runId,
+            useTenantConfiguration: $useTenantConfiguration,
         );
     }
 
     /**
      * Serialize to an array for logging/debugging.
      *
-     * @return array{user_id: int|string, tenant_id: int|string|null, conversation_id: int|string|null, locale: string, timezone: string, run_id: string|null}
+     * @return array{user_id: int|string, tenant_id: int|string|null, conversation_id: int|string|null, locale: string, timezone: string, run_id: string|null, use_tenant_configuration: bool}
      */
     public function toArray(): array
     {
@@ -116,6 +184,7 @@ final readonly class AiExecutionContextData
             'locale' => $this->locale,
             'timezone' => $this->timezone,
             'run_id' => $this->runId,
+            'use_tenant_configuration' => $this->useTenantConfiguration,
         ];
     }
 }
